@@ -1,4 +1,6 @@
-// Notably — front end. Decks live in localStorage; cards are made by the AI on the server.
+// Notably — front end.
+// On claude.ai: cards are made by Claude through the viewer's own account and decks sync to it.
+// Self-hosted: cards are made by our Node server (lib/ai.js); decks live in localStorage.
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -39,12 +41,91 @@ const save = () => {
   try {
     localStorage.setItem(KEY, JSON.stringify(decks));
   } catch {
-    toast("Не удалось сохранить: в браузере закончилось место");
+    if (!cloud) toast("Не удалось сохранить: в браузере закончилось место");
   }
+  scheduleSync();
 };
-let curId = localStorage.getItem("notably.cur") || decks[0]?.id;
+let curId = (() => { try { return localStorage.getItem("notably.cur"); } catch { return null; } })() || decks[0]?.id;
 const cur = () => decks.find((d) => d.id === curId) || decks[0];
-const setCur = (id) => { curId = id; localStorage.setItem("notably.cur", id); };
+const setCur = (id) => { curId = id; try { localStorage.setItem("notably.cur", id); } catch { /* private mode */ } };
+
+/* ---------------- cloud sync (on claude.ai: decks follow the account to every device) ---------------- */
+// One document per deck under the viewer's private subtree: data/users/<id>/profile/decks/<deckId>.
+let cloud = null;            // collection ref, once connected
+const synced = new Map();    // deckId -> JSON last written / read
+let syncTimer, syncing = false;
+const SYNCED_KEY = "notably.synced";
+const knownSynced = () => { try { return new Set(JSON.parse(localStorage.getItem(SYNCED_KEY) || "[]")); } catch { return new Set(); } };
+const rememberSynced = () => { try { localStorage.setItem(SYNCED_KEY, JSON.stringify([...synced.keys()])); } catch { /* ignore */ } };
+
+async function connectCloud() {
+  if (!window.claude?.use) return;
+  const [db, user] = await Promise.all([claude.use("db"), claude.use("user")]);
+  const id = db && user ? await user.id() : null;
+  if (!id) return;
+  const col = db.doc(`data/users/${id}/profile`).collection("decks");
+  let snap;
+  try {
+    snap = await Promise.race([col.get(), new Promise((_, r) => setTimeout(() => r({ code: "timeout" }), 10000))]);
+  } catch {
+    setSyncNote("Не удалось связаться с облаком — колоды пока только на этом устройстве");
+    return;
+  }
+  const before = knownSynced();
+  const remote = new Map();
+  for (const d of snap.docs) {
+    const deck = d.data()?.deck;
+    if (deck?.id && Array.isArray(deck.cards)) { remote.set(deck.id, deck); synced.set(deck.id, JSON.stringify(deck)); }
+  }
+  // Local decks: keep ones never uploaded; drop ones uploaded before but deleted on another device.
+  const localOnly = decks.filter((d) => !remote.has(d.id) && !before.has(d.id) && !(d.demo && remote.size));
+  const merged = [...remote.values(), ...localOnly].sort((x, y) => (y.createdAt || 0) - (x.createdAt || 0));
+  cloud = col;
+  decks = merged;
+  rememberSynced();
+  try { localStorage.setItem(KEY, JSON.stringify(decks)); } catch { /* ignore */ }
+  if (!decks.some((d) => d.id === curId)) setCur(decks[0]?.id || "");
+  renderLists();
+  if ($("#view-study").classList.contains("show")) { resetStudy(); openDeck(); }
+  setSyncNote("Колоды сохраняются в твоём аккаунте Claude — открываются на любом устройстве");
+  scheduleSync();
+}
+
+function scheduleSync() {
+  if (!cloud) return;
+  clearTimeout(syncTimer);
+  syncTimer = setTimeout(flushSync, 900);
+}
+
+async function flushSync() {
+  if (!cloud || syncing) return scheduleSync();
+  syncing = true;
+  try {
+    const ids = new Set(decks.map((d) => d.id));
+    for (const d of decks) {
+      const json = JSON.stringify(d);
+      if (synced.get(d.id) === json) continue;
+      try {
+        await cloud.doc(d.id).set({ deck: JSON.parse(json), updatedAt: Date.now() });
+        synced.set(d.id, json);
+      } catch (e) {
+        if (e?.code === "invalid_argument") toast(`«${d.title}» слишком большая для облака — хранится только на этом устройстве`);
+        else if (e?.code === "quota_exceeded") toast("Облачное хранилище заполнено — удали старые колоды");
+        else if (e?.code !== "unavailable") setSyncNote("Синхронизация недоступна — колоды сохраняются только на этом устройстве");
+        synced.set(d.id, json); // don't hammer the store with the same failing write
+      }
+    }
+    for (const id of [...synced.keys()]) {
+      if (ids.has(id)) continue;
+      try { await cloud.doc(id).delete(); } catch { /* retried next time */ continue; }
+      synced.delete(id);
+    }
+    rememberSynced();
+  } finally {
+    syncing = false;
+  }
+}
+const setSyncNote = (t) => { const n = $("#syncNote"); if (n) { n.textContent = t; n.hidden = false; } };
 
 /* ---------------- toast ---------------- */
 let toastTimer;
@@ -62,21 +143,103 @@ function toast(msg, action) {
   toastTimer = setTimeout(() => (t.hidden = true), action ? 8000 : 3500);
 }
 
-/* ---------------- server / AI ---------------- */
+/* ---------------- AI: Claude on claude.ai, or our own server ---------------- */
+// On claude.ai the page asks Claude directly with the viewer's own account (no key needed).
+// Self-hosted, it calls the Node server, which holds the API key.
+const ai = { mode: null, sample: null, maxImages: 0, maxBytes: 262144 };
 let status = { ai: false, needCode: false };
-async function checkStatus() {
+
+function showAiStatus(on, text) {
   const box = $("#aiStatus");
-  try {
-    status = await (await fetch("/api/status")).json();
-    box.classList.toggle("on", status.ai);
-    box.classList.toggle("off", !status.ai);
-    $("#aiStatusText").textContent = status.ai
-      ? "Claude подключён. Можно писать свои пожелания."
-      : "ИИ не подключён: владельцу сайта нужно задать ключ API.";
-  } catch {
-    box.classList.add("off");
-    $("#aiStatusText").textContent = "Сервер недоступен — открыт статический просмотр.";
+  box.classList.toggle("on", on);
+  box.classList.toggle("off", !on);
+  $("#aiStatusText").textContent = text;
+}
+
+async function checkStatus() {
+  if (window.claude?.use) {
+    showAiStatus(false, "Подключаюсь к Claude…");
+    const sample = await claude.use("sample");
+    if (sample) {
+      ai.mode = "claude";
+      ai.sample = sample;
+      const lim = await sample.limits().catch(() => null);
+      ai.maxImages = lim?.images?.maxCount || 0;
+      ai.maxBytes = lim?.maxPromptBytes || ai.maxBytes;
+      status.ai = true;
+      showAiStatus(true, "Работает через твой аккаунт Claude — ключ не нужен.");
+      return;
+    }
   }
+  try {
+    status = await (await fetch("api/status")).json();
+    ai.mode = status.ai ? "server" : null;
+    showAiStatus(status.ai, status.ai ? "Claude подключён. Можно писать свои пожелания." : "ИИ не подключён: владельцу сайта нужно задать ключ API.");
+  } catch {
+    showAiStatus(false, "ИИ недоступен: открой сайт на claude.ai или запусти сервер (см. README).");
+  }
+}
+
+const SAMPLE_ERRORS = {
+  not_granted: "Ты не разрешил сайту пользоваться Claude. Обнови страницу и нажми «Разрешить».",
+  sampling_disabled: "Claude недоступен для этого аккаунта.",
+  rate_limited: "Достигнут лимит использования Claude. Попробуй чуть позже.",
+  session_expired: "Сессия истекла — войди в claude.ai заново.",
+  prompt_too_large: "Материал слишком большой для одного раза. Раздели лекцию на части.",
+  image_rejected: "Одно из изображений не подошло (формат или размер). Попробуй другое фото.",
+  images_unavailable: "Здесь нельзя отправлять картинки — используй текстовые файлы.",
+  refused: "Claude отказался обрабатывать этот материал. Попробуй другой файл или измени пожелания.",
+  empty_completion: "Claude вернул пустой ответ. Попробуй ещё раз или попроси меньше карточек.",
+  invalid_json: "Ответ пришёл в неожиданном формате. Нажми «Повторить».",
+};
+const sampleError = (e) => new Error(SAMPLE_ERRORS[e?.code] || (e?.code === "cancelled" ? "Отменено." : "Связь с Claude прервалась. Нажми «Повторить»."));
+
+/** Ask Claude for a deck; `onProgress(n)` gets the number of cards written so far. */
+async function askClaude(input, images, onProgress) {
+  const { SYSTEM, JSON_FORMAT, cleanDeck } = await import("./prompt.js");
+  const full = `${SYSTEM}\n\n${input}\n\n${JSON_FORMAT}`;
+  if (new TextEncoder().encode(full).length > ai.maxBytes) {
+    throw new Error(`Материал слишком большой (${Math.round(full.length / 1000)} тыс. знаков). Раздели лекцию на 2–3 части и сделай несколько колод.`);
+  }
+  let deck;
+  try {
+    deck = await ai.sample.json(full, {
+      images: images.length ? images : undefined,
+      cache: false,
+      onText: ({ text }) => onProgress?.((text.match(/"term"\s*:/g) || []).length),
+    });
+  } catch (e) {
+    throw sampleError(e);
+  }
+  deck = cleanDeck(deck);
+  if (!deck.cards.length) throw new Error("ИИ не нашёл в материале, из чего сделать карточки.");
+  return deck;
+}
+
+async function generate(job, onProgress) {
+  if (ai.mode === "claude") {
+    const { extractFiles } = await import("./extract.js");
+    const { generateInstruction } = await import("./prompt.js");
+    const { docs, images, notes } = await extractFiles(job.files, { maxImages: ai.maxImages });
+    if (job.text) docs.push({ name: "Вставленный текст", text: job.text });
+    job.notes = notes;
+    const material = docs.map((d) => `<document name="${d.name.replace(/"/g, "'")}">\n${d.text}\n</document>`).join("\n\n");
+    return { ...(await askClaude(`${material}\n\n${generateInstruction(job.options, job.prompt)}`, images, onProgress)), model: "claude.ai" };
+  }
+  const fd = new FormData();
+  job.files.forEach((f) => fd.append("files", f, f.name));
+  fd.append("text", job.text);
+  fd.append("prompt", job.prompt);
+  fd.append("options", JSON.stringify(job.options));
+  return (await api("api/generate", fd)).deck;
+}
+
+async function refine(deck, prompt, onProgress) {
+  if (ai.mode === "claude") {
+    const { refineInstruction } = await import("./prompt.js");
+    return askClaude(refineInstruction(deck, prompt), [], onProgress);
+  }
+  return (await api("api/refine", { deck, prompt })).deck;
 }
 
 function askCode() {
@@ -152,7 +315,7 @@ function renderLists() {
         const p = d.cards.length ? Math.round((known / d.cards.length) * 8) : 0;
         return `<button class="deck" data-deck="${d.id}" aria-label="Учить: ${esc(d.title)}"><div class="stack"><div class="sheet"></div><div class="sheet"></div><div class="sheet top"><h3>${esc(d.title)}</h3><div><div class="meta mono"><span>${cardsWord(d.cards.length)}</span><span>${esc(d.src || "")}</span></div><div class="progress" title="Знаю ${known} из ${d.cards.length}">${Array.from({ length: 8 }, (_, i) => `<i class="${i < p ? "on" : ""}"></i>`).join("")}</div></div></div></div></button>`;
       }).join("")
-    : `<div class="empty"><img src="/logo-mark.svg" alt="" width="72"><h2>Пока нет колод</h2><p class="sub">Загрузи лекцию — ИИ сделает из неё карточки.</p><button class="btn btn-primary" data-go="import">Загрузить лекцию</button></div>`;
+    : `<div class="empty"><img src="logo-mark.svg" alt="" width="72"><h2>Пока нет колод</h2><p class="sub">Загрузи лекцию — ИИ сделает из неё карточки.</p><button class="btn btn-primary" data-go="import">Загрузить лекцию</button></div>`;
 }
 
 /* ---------------- import form ---------------- */
@@ -238,11 +401,11 @@ function renderQueue() {
       const sec = Math.round(((j.end || Date.now()) - j.start) / 1000);
       let meta, badge, bar;
       if (j.state === "busy") {
-        meta = `${STAGES[Math.min(STAGES.length - 1, Math.floor(sec / 12))]} · ${sec} с`;
+        meta = j.written ? `ИИ пишет карточки: уже ${j.written} · ${sec} с` : `${STAGES[Math.min(STAGES.length - 1, Math.floor(sec / 12))]} · ${sec} с`;
         badge = `<span class="status">ИИ работает</span>`;
         bar = `<div class="bar busy"><span></span></div>`;
       } else if (j.state === "done") {
-        meta = `${cardsWord(j.count)} · ${sec} с${j.summary ? " · с конспектом" : ""}`;
+        meta = esc(`${cardsWord(j.count)} · ${sec} с${j.summary ? " · с конспектом" : ""}${j.notes?.length ? " · " + j.notes.join("; ") : ""}`);
         badge = `<button class="btn btn-marker" data-open="${j.deckId}">Учить</button>`;
         bar = `<div class="bar"><span style="width:100%"></span></div>`;
       } else {
@@ -266,14 +429,10 @@ async function runJob(job) {
   job.state = "busy";
   job.start = Date.now();
   job.end = 0;
+  job.written = 0;
   renderQueue();
   try {
-    const fd = new FormData();
-    job.files.forEach((f) => fd.append("files", f, f.name));
-    fd.append("text", job.text);
-    fd.append("prompt", job.prompt);
-    fd.append("options", JSON.stringify(job.options));
-    const { deck } = await api("/api/generate", fd);
+    const deck = await generate(job, (n) => { job.written = n; });
     const d = deckFromAi(deck, { src: job.name, prompt: job.prompt, model: deck.model, frontLang: job.options.frontLang, backLang: job.options.backLang });
     decks.unshift(d);
     save();
@@ -293,8 +452,8 @@ $("#genForm").onsubmit = (e) => {
     toast("Добавь файл лекции или вставь текст");
     return;
   }
-  if (!status.ai) {
-    toast("ИИ на сервере не подключён — см. README, раздел «Ключ API»");
+  if (!ai.mode) {
+    toast("ИИ ещё не подключён — подожди пару секунд или открой сайт на claude.ai");
     return;
   }
   const name = picked.length ? picked.map((f) => f.name).join(", ") : "Вставленный текст";
@@ -530,23 +689,30 @@ $("#addCard").onclick = () => {
   const rows = $$("#editList .edit-row");
   rows[rows.length - 1]?.querySelector("textarea").focus();
 };
-function download(name, text, type) {
+async function download(name, text, type) {
+  // On claude.ai a page can't start downloads itself: ask the viewer through the platform.
+  const dl = window.claude?.use ? await claude.use("downloads") : null;
+  if (dl) {
+    try { await dl.save({ filename: name, data: text }); return true; }
+    catch (e) { if (e?.code !== "declined") toast("Скачать здесь не получилось — открой сайт в браузере на компьютере"); return false; }
+  }
   const a = document.createElement("a");
   a.href = URL.createObjectURL(new Blob([text], { type }));
   a.download = name;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  return true;
 }
 const fileName = (d) => d.title.replace(/[\\/:*?"<>|]+/g, " ").trim().slice(0, 60) || "deck";
-$("#exportTsv").onclick = () => {
+$("#exportTsv").onclick = async () => {
   const d = cur(), clean = (s) => String(s).replace(/[\t\r\n]+/g, " ");
-  download(fileName(d) + ".txt", d.cards.map((c) => `${clean(c.term)}\t${clean(c.definition)}`).join("\n"), "text/plain;charset=utf-8");
-  toast("Скачано. В Quizlet: «Импорт» → разделитель Tab");
+  if (await download(fileName(d) + ".txt", d.cards.map((c) => `${clean(c.term)}\t${clean(c.definition)}`).join("\n"), "text/plain;charset=utf-8")) {
+    toast("Скачано. В Quizlet: «Импорт» → разделитель Tab");
+  }
 };
 $("#exportJson").onclick = () => { const d = cur(); download(fileName(d) + ".json", JSON.stringify(d, null, 2), "application/json"); };
 $("#deleteDeck").onclick = () => {
   const d = cur();
-  if (!confirm(`Удалить колоду «${d.title}»?`)) return;
   const at = decks.indexOf(d);
   decks.splice(at, 1);
   save();
@@ -561,14 +727,15 @@ $("#refineForm").onsubmit = async (e) => {
   e.preventDefault();
   const d = cur(), prompt = $("#refinePrompt").value.trim(), st = $("#refineStatus");
   if (!prompt) { $("#refinePrompt").focus(); return; }
-  if (!status.ai) { toast("ИИ на сервере не подключён"); return; }
+  if (!ai.mode) { toast("ИИ ещё не подключён"); return; }
   const btn = $("#refineBtn");
   btn.disabled = true;
   st.className = "hint small";
   const t0 = Date.now();
-  const tick = setInterval(() => (st.textContent = `ИИ переделывает колоду… ${Math.round((Date.now() - t0) / 1000)} с`), 500);
+  let written = 0;
+  const tick = setInterval(() => (st.textContent = `ИИ переделывает колоду… ${written ? `готово карточек: ${written} · ` : ""}${Math.round((Date.now() - t0) / 1000)} с`), 500);
   try {
-    const { deck } = await api("/api/refine", { deck: d, prompt });
+    const deck = await refine(d, prompt, (n) => { written = n; });
     const before = JSON.parse(JSON.stringify(d));
     const nd = deckFromAi(deck, {});
     // keep progress marks for cards that survived the edit
@@ -593,6 +760,7 @@ $("#refineForm").onsubmit = async (e) => {
 };
 
 /* ---------------- boot ---------------- */
-if (!localStorage.getItem(KEY)) save();
+try { if (!localStorage.getItem(KEY)) save(); } catch { /* storage unavailable */ }
 renderLists();
 checkStatus();
+connectCloud();

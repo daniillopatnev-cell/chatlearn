@@ -7,7 +7,8 @@
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
-    "dev": "node --watch server.js"
+    "dev": "node --watch server.js",
+    "vendor": "cp node_modules/pdfjs-dist/build/pdf.min.js node_modules/pdfjs-dist/build/pdf.worker.min.js node_modules/mammoth/mammoth.browser.min.js node_modules/jszip/dist/jszip.min.js public/vendor/"
   },
   "engines": {
     "node": ">=20"
@@ -20,5 +21,8 @@
     "mammoth": "^1.13.1",
     "multer": "^2.5.0",
     "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "pdfjs-dist": "^3.11.174"
   }
 }

@@ -4,18 +4,19 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>Notably — лекции в карточки</title>
+<meta name="claude:search" content="Учебное приложение Notably: загружаешь лекцию, слайды или фото конспекта, и ИИ делает из них карточки для запоминания, тест с вариантами ответа и режим написания. Можно писать свои пожелания для ИИ и выбирать язык сторон карточки: русский, словацкий, английский, украинский. Похоже на Quizlet или Anki с генерацией карточек.">
 <meta name="description" content="Загрузи лекцию, слайды или фото конспекта — ИИ сделает карточки, тест и режим написания." />
-<link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+<link rel="icon" href="favicon.svg" type="image/svg+xml" />
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600;9..144,700&family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet" />
-<link rel="stylesheet" href="/styles.css" />
+<link rel="stylesheet" href="styles.css" />
 </head>
 <body>
 <div class="app">
   <aside id="side" aria-label="Навигация">
-    <a class="logo" href="/" aria-label="Notably — на главную">
-      <img src="/logo-mark.svg" alt="" width="38" height="33" />
+    <a class="logo" href="#" data-go="import" aria-label="Notably — на главную">
+      <img src="logo-mark.svg" alt="" width="38" height="33" />
       <span class="wordmark">Notably<i>.</i></span>
     </a>
     <nav class="nav">
@@ -32,7 +33,7 @@
     </div>
     <div class="ai-status" id="aiStatus">
       <span class="dot"></span>
-      <div><strong>Карточки делает ИИ</strong><span id="aiStatusText">Проверяю подключение…</span></div>
+      <div><strong>Карточки делает ИИ</strong><span id="aiStatusText">Проверяю подключение…</span><span id="syncNote" class="sync-note" hidden></span></div>
     </div>
   </aside>
   <div class="scrim" id="scrim" hidden></div>
@@ -190,7 +191,7 @@
       </div>
 
       <div id="noDeck" class="empty" hidden>
-        <img src="/logo-mark.svg" alt="" width="72" />
+        <img src="logo-mark.svg" alt="" width="72" />
         <h2>Пока нет колод</h2>
         <p class="sub">Загрузи первую лекцию — ИИ сделает из неё карточки.</p>
         <button class="btn btn-primary" data-go="import">Загрузить лекцию</button>
@@ -284,6 +285,6 @@
   </form>
 </dialog>
 
-<script src="/app.js" type="module"></script>
+<script src="app.js" type="module"></script>
 </body>
 </html>

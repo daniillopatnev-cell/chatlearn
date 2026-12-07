@@ -46,6 +46,7 @@ aside{width:260px;flex-shrink:0;background:var(--paper);border-right:1px solid v
 .ai-status{margin-top:auto;padding:14px;border:1px dashed var(--line);border-radius:12px;font-size:13px;color:var(--muted);display:flex;gap:10px;align-items:flex-start}
 .ai-status strong{color:var(--ink);display:block;margin-bottom:2px}
 .ai-status span:not(.dot){display:block}
+.ai-status .sync-note{margin-top:6px;padding-top:6px;border-top:1px dashed var(--line)}
 .ai-status .dot{width:8px;height:8px;border-radius:50%;background:var(--line);margin-top:6px;flex-shrink:0}
 .ai-status.on .dot{background:#3BB273;box-shadow:0 0 0 3px #3bb27326}
 .ai-status.off .dot{background:var(--margin)}
