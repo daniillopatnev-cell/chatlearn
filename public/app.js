@@ -1,0 +1,591 @@
+// Notably — front end. Decks live in localStorage; cards are made by the AI on the server.
+const $ = (s, el = document) => el.querySelector(s);
+const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
+const shuffle = (a) => a.map((v) => [Math.random(), v]).sort((x, y) => x[0] - y[0]).map((x) => x[1]);
+const plural = (n, one, few, many) => {
+  const m10 = n % 10, m100 = n % 100;
+  return m10 === 1 && m100 !== 11 ? one : m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14) ? few : many;
+};
+const cardsWord = (n) => `${n} ${plural(n, "карточка", "карточки", "карточек")}`;
+
+/* ---------------- storage ---------------- */
+const KEY = "notably.decks.v1";
+const DEMO = {
+  title: "Микроэкономика: спрос и предложение",
+  src: "пример колоды",
+  summary:
+    "## Спрос и предложение\n\n- **Спрос** падает при росте цены, **предложение** — растёт.\n- Точка пересечения кривых — **равновесие**.\n- Если цена ниже равновесной — возникает **дефицит**, выше — **избыток**.\n\n## Связанные товары\n\n- *Субституты* заменяют друг друга (чай и кофе).\n- *Комплементы* потребляются вместе (принтер и картриджи).",
+  cards: [
+    ["Эластичность спроса", "Степень изменения величины спроса при изменении цены на 1%.", ["Предельная полезность", "Равновесная цена", "Дефицит"]],
+    ["Равновесная цена", "Цена, при которой величина спроса равна величине предложения.", ["Дефицит", "Эластичность спроса", "Субституты"]],
+    ["Дефицит", "Ситуация, когда величина спроса превышает величину предложения при данной цене.", ["Избыток", "Равновесная цена", "Инфляция"]],
+    ["Субституты", "Товары-заменители: рост цены одного увеличивает спрос на другой.", ["Комплементы", "Нормальные товары", "Товары Гиффена"]],
+    ["Комплементы", "Взаимодополняющие товары, которые потребляются вместе.", ["Субституты", "Инфериорные товары", "Общественные блага"]],
+    ["Предельная полезность", "Дополнительная полезность от потребления ещё одной единицы блага.", ["Общая полезность", "Предельные издержки", "Эластичность спроса"]],
+  ].map(([term, definition, distractors]) => ({ id: uid(), term, definition, example: "", distractors })),
+};
+
+function load() {
+  try {
+    const raw = localStorage.getItem(KEY);
+    if (raw) return JSON.parse(raw);
+  } catch { /* fall through */ }
+  return [{ ...DEMO, id: uid(), createdAt: Date.now(), demo: true }];
+}
+let decks = load();
+const save = () => {
+  try {
+    localStorage.setItem(KEY, JSON.stringify(decks));
+  } catch {
+    toast("Не удалось сохранить: в браузере закончилось место");
+  }
+};
+let curId = localStorage.getItem("notably.cur") || decks[0]?.id;
+const cur = () => decks.find((d) => d.id === curId) || decks[0];
+const setCur = (id) => { curId = id; localStorage.setItem("notably.cur", id); };
+
+/* ---------------- toast ---------------- */
+let toastTimer;
+function toast(msg, action) {
+  const t = $("#toast");
+  t.innerHTML = `<span>${esc(msg)}</span>`;
+  if (action) {
+    const b = document.createElement("button");
+    b.textContent = action.label;
+    b.onclick = () => { action.run(); t.hidden = true; };
+    t.append(b);
+  }
+  t.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => (t.hidden = true), action ? 8000 : 3500);
+}
+
+/* ---------------- server / AI ---------------- */
+let status = { ai: false, needCode: false };
+async function checkStatus() {
+  const box = $("#aiStatus");
+  try {
+    status = await (await fetch("/api/status")).json();
+    box.classList.toggle("on", status.ai);
+    box.classList.toggle("off", !status.ai);
+    $("#aiStatusText").textContent = status.ai
+      ? "Claude подключён. Можно писать свои пожелания."
+      : "ИИ не подключён: владельцу сайта нужно задать ключ API.";
+  } catch {
+    box.classList.add("off");
+    $("#aiStatusText").textContent = "Сервер недоступен — открыт статический просмотр.";
+  }
+}
+
+function askCode() {
+  return new Promise((resolve) => {
+    const dlg = $("#codeDialog");
+    $("#codeInput").value = localStorage.getItem("notably.code") || "";
+    dlg.onclose = () => {
+      if (dlg.returnValue === "ok" && $("#codeInput").value.trim()) {
+        localStorage.setItem("notably.code", $("#codeInput").value.trim());
+        resolve(true);
+      } else resolve(false);
+    };
+    dlg.showModal();
+  });
+}
+
+async function api(path, body, retried = false) {
+  const headers = { "x-access-code": localStorage.getItem("notably.code") || "" };
+  if (!(body instanceof FormData)) headers["content-type"] = "application/json";
+  let res;
+  try {
+    res = await fetch(path, { method: "POST", headers, body: body instanceof FormData ? body : JSON.stringify(body) });
+  } catch {
+    throw new Error("Нет связи с сервером. Проверь интернет и попробуй ещё раз.");
+  }
+  let data = {};
+  try { data = await res.json(); } catch { /* non-JSON error page */ }
+  if (res.status === 401 && data.needCode && !retried) {
+    if (await askCode()) return api(path, body, true);
+  }
+  if (!res.ok) throw new Error(data.error || `Ошибка сервера (${res.status})`);
+  return data;
+}
+
+function deckFromAi(ai, extra) {
+  return {
+    id: uid(),
+    createdAt: Date.now(),
+    title: ai.title?.trim() || "Новая колода",
+    summary: ai.summary || "",
+    cards: ai.cards.map((c) => ({ id: uid(), term: c.term, definition: c.definition, example: c.example || "", distractors: c.distractors || [] })),
+    ...extra,
+  };
+}
+
+/* ---------------- navigation ---------------- */
+function go(v) {
+  $$("main > .view").forEach((e) => e.classList.toggle("show", e.id === "view-" + v));
+  $$(".nav button").forEach((b) => (b.dataset.go === v ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current")));
+  closeMenu();
+  if (v === "study") openDeck();
+  if (v === "library") renderLists();
+  window.scrollTo({ top: 0 });
+}
+const closeMenu = () => { $("#side").classList.remove("open"); $("#scrim").hidden = true; };
+document.addEventListener("click", (e) => {
+  const g = e.target.closest("[data-go]");
+  if (g) go(g.dataset.go);
+  if (e.target.closest("[data-menu]")) { $("#side").classList.add("open"); $("#scrim").hidden = false; }
+  const d = e.target.closest("[data-deck]");
+  if (d) { setCur(d.dataset.deck); resetStudy(); go("study"); }
+});
+$("#scrim").onclick = closeMenu;
+
+function renderLists() {
+  const c = cur();
+  $("#sideDecks").innerHTML = decks.length
+    ? decks.map((d) => `<button data-deck="${d.id}" class="${d === c ? "active" : ""}"><span>${esc(d.title)}</span><span class="count mono">${d.cards.length}</span></button>`).join("")
+    : `<p class="none">Пока пусто</p>`;
+  $("#decks").innerHTML = decks.length
+    ? decks.map((d) => {
+        const known = d.cards.filter((x) => x.known).length;
+        const p = d.cards.length ? Math.round((known / d.cards.length) * 8) : 0;
+        return `<button class="deck" data-deck="${d.id}" aria-label="Учить: ${esc(d.title)}"><div class="stack"><div class="sheet"></div><div class="sheet"></div><div class="sheet top"><h3>${esc(d.title)}</h3><div><div class="meta mono"><span>${cardsWord(d.cards.length)}</span><span>${esc(d.src || "")}</span></div><div class="progress" title="Знаю ${known} из ${d.cards.length}">${Array.from({ length: 8 }, (_, i) => `<i class="${i < p ? "on" : ""}"></i>`).join("")}</div></div></div></div></button>`;
+      }).join("")
+    : `<div class="empty"><img src="/logo-mark.svg" alt="" width="72"><h2>Пока нет колод</h2><p class="sub">Загрузи лекцию — ИИ сделает из неё карточки.</p><button class="btn btn-primary" data-go="import">Загрузить лекцию</button></div>`;
+}
+
+/* ---------------- import form ---------------- */
+let picked = [];
+const opts = { style: "term", count: "auto", level: "normal" };
+const fmtSize = (b) => (b > 1048576 ? (b / 1048576).toFixed(1) + " МБ" : Math.max(1, Math.round(b / 1024)) + " КБ");
+const extOf = (n) => (n.split(".").pop() || "FILE").slice(0, 4).toUpperCase();
+
+function renderPicked() {
+  $("#picked").innerHTML = picked
+    .map((f, i) => `<li><span class="ext mono">${esc(extOf(f.name))}</span><span class="nm">${esc(f.name)}</span><span class="sz mono">${fmtSize(f.size)}</span><button type="button" data-rm="${i}" aria-label="Убрать ${esc(f.name)}">×</button></li>`)
+    .join("");
+}
+function addFiles(list) {
+  for (const f of list) {
+    if (!picked.some((p) => p.name === f.name && p.size === f.size)) picked.push(f);
+  }
+  renderPicked();
+}
+$("#picked").onclick = (e) => {
+  const b = e.target.closest("[data-rm]");
+  if (b) { picked.splice(Number(b.dataset.rm), 1); renderPicked(); }
+};
+const drop = $("#drop");
+["dragenter", "dragover"].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.add("over"); }));
+["dragleave", "drop"].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.remove("over"); }));
+drop.addEventListener("drop", (e) => addFiles(e.dataTransfer.files));
+$("#fileIn").onchange = (e) => { addFiles(e.target.files); e.target.value = ""; };
+
+$$(".seg").forEach((seg) => {
+  seg.onclick = (e) => {
+    const b = e.target.closest("button");
+    if (!b) return;
+    opts[seg.dataset.opt] = b.dataset.v;
+    $$("button", seg).forEach((x) => x.setAttribute("aria-pressed", x === b));
+  };
+});
+
+function addPreset(container, field) {
+  container.onclick = (e) => {
+    const b = e.target.closest(".chip-btn");
+    if (!b) return;
+    const t = field.value.trim();
+    field.value = t ? `${t}${/[.!?]$/.test(t) ? "" : "."} ${b.textContent.trim()}.` : `${b.textContent.trim()}.`;
+    field.focus();
+  };
+}
+addPreset($("#presets"), $("#prompt"));
+addPreset($("#refinePresets"), $("#refinePrompt"));
+
+// "term<TAB>definition" lines (Quizlet/Anki export) -> deck without AI
+$("#plainImport").onclick = () => {
+  const lines = $("#pasteText").value.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  const cards = [];
+  for (const l of lines) {
+    const m = l.split("\t").length > 1 ? l.split("\t") : l.split(/\s+[—–-]\s+|;\s*/);
+    if (m.length >= 2 && m[0].trim() && m.slice(1).join(" ").trim()) {
+      cards.push({ id: uid(), term: m[0].trim(), definition: m.slice(1).join(" — ").trim(), example: "", distractors: [] });
+    }
+  }
+  if (cards.length < 2) {
+    toast("Не нашёл пар. Нужен формат: термин, Tab (или « — »), определение — по одной паре в строке");
+    return;
+  }
+  const d = { id: uid(), createdAt: Date.now(), title: "Импорт " + new Date().toLocaleDateString("ru-RU"), src: "вставленный текст", summary: "", cards };
+  decks.unshift(d);
+  save();
+  setCur(d.id);
+  $("#pasteText").value = "";
+  resetStudy();
+  go("study");
+  toast(`Импортировано: ${cardsWord(cards.length)}`);
+};
+
+/* ---------------- generation queue ---------------- */
+const jobs = [];
+const STAGES = ["Читаю материал…", "Выделяю главные понятия…", "Формулирую определения…", "Составляю варианты для теста…", "Проверяю карточки…"];
+
+function renderQueue() {
+  $("#queuePanel").hidden = !jobs.length;
+  $("#queue").innerHTML = jobs
+    .map((j) => {
+      const sec = Math.round(((j.end || Date.now()) - j.start) / 1000);
+      let meta, badge, bar;
+      if (j.state === "busy") {
+        meta = `${STAGES[Math.min(STAGES.length - 1, Math.floor(sec / 12))]} · ${sec} с`;
+        badge = `<span class="status">ИИ работает</span>`;
+        bar = `<div class="bar busy"><span></span></div>`;
+      } else if (j.state === "done") {
+        meta = `${cardsWord(j.count)} · ${sec} с${j.summary ? " · с конспектом" : ""}`;
+        badge = `<button class="btn btn-marker" data-open="${j.deckId}">Учить</button>`;
+        bar = `<div class="bar"><span style="width:100%"></span></div>`;
+      } else {
+        meta = esc(j.error);
+        badge = `<button class="btn btn-ghost" data-retry="${j.id}">Повторить</button>`;
+        bar = "";
+      }
+      return `<div class="file ${j.state === "fail" ? "err" : ""}"><div class="file-icon mono">${esc(j.type)}</div><div class="file-info"><div class="file-name">${esc(j.name)}</div>${bar}<div class="file-meta">${meta}</div></div>${badge}</div>`;
+    })
+    .join("");
+}
+setInterval(() => jobs.some((j) => j.state === "busy") && renderQueue(), 1000);
+$("#queue").onclick = (e) => {
+  const o = e.target.closest("[data-open]");
+  if (o) { setCur(o.dataset.open); resetStudy(); go("study"); }
+  const r = e.target.closest("[data-retry]");
+  if (r) runJob(jobs.find((j) => j.id === r.dataset.retry));
+};
+
+async function runJob(job) {
+  job.state = "busy";
+  job.start = Date.now();
+  job.end = 0;
+  renderQueue();
+  try {
+    const fd = new FormData();
+    job.files.forEach((f) => fd.append("files", f, f.name));
+    fd.append("text", job.text);
+    fd.append("prompt", job.prompt);
+    fd.append("options", JSON.stringify(job.options));
+    const { deck } = await api("/api/generate", fd);
+    const d = deckFromAi(deck, { src: job.name, prompt: job.prompt, model: deck.model });
+    decks.unshift(d);
+    save();
+    renderLists();
+    Object.assign(job, { state: "done", deckId: d.id, count: d.cards.length, summary: !!d.summary, end: Date.now() });
+    toast(`Готово: «${d.title}»`, { label: "Учить", run: () => { setCur(d.id); resetStudy(); go("study"); } });
+  } catch (err) {
+    Object.assign(job, { state: "fail", error: err.message, end: Date.now() });
+  }
+  renderQueue();
+}
+
+$("#genForm").onsubmit = (e) => {
+  e.preventDefault();
+  const text = $("#pasteText").value.trim();
+  if (!picked.length && !text) {
+    toast("Добавь файл лекции или вставь текст");
+    return;
+  }
+  if (!status.ai) {
+    toast("ИИ на сервере не подключён — см. README, раздел «Ключ API»");
+    return;
+  }
+  const name = picked.length ? picked.map((f) => f.name).join(", ") : "Вставленный текст";
+  const job = {
+    id: uid(),
+    name,
+    type: picked.length === 1 ? extOf(picked[0].name) : picked.length ? `${picked.length}×` : "TXT",
+    files: [...picked],
+    text,
+    prompt: $("#prompt").value.trim(),
+    options: { ...opts, language: $("#lang").value, summary: $("#wantSummary").checked },
+  };
+  jobs.unshift(job);
+  picked = [];
+  renderPicked();
+  $("#pasteText").value = "";
+  runJob(job);
+  $("#queuePanel").scrollIntoView({ behavior: "smooth", block: "nearest" });
+};
+
+/* ---------------- study ---------------- */
+let mode = "cards", order = [], idx = 0;
+function resetStudy() { order = []; idx = 0; }
+
+function openDeck() {
+  const d = cur();
+  $("#noDeck").hidden = !!d;
+  $("#studyBody").hidden = !d;
+  $(".modes").hidden = !d;
+  if (!d) { $("#h-study").textContent = "Учить"; $("#studySub").textContent = ""; renderLists(); return; }
+  $("#h-study").textContent = d.title;
+  $("#studySub").textContent = `${cardsWord(d.cards.length)} · источник: ${d.src || "—"}`;
+  $("#summaryTab").hidden = !d.summary;
+  if (mode === "summary" && !d.summary) mode = "cards";
+  if (!order.length || order.some((i) => i >= d.cards.length)) { order = d.cards.map((_, i) => i); idx = 0; }
+  renderLists();
+  setMode(mode);
+}
+
+function setMode(m) {
+  const d = cur();
+  if (!d) return;
+  if (!d.cards.length && m !== "edit") m = "edit";
+  mode = m;
+  $$("[data-mode]").forEach((b) => b.setAttribute("aria-pressed", b.dataset.mode === m));
+  ["cards", "test", "write", "summary", "edit"].forEach((x) => $("#mode-" + x).classList.toggle("show", x === m));
+  if (m === "cards") showCard();
+  if (m === "test") startTest();
+  if (m === "write") startWrite();
+  if (m === "summary") $("#summary").innerHTML = md(d.summary);
+  if (m === "edit") renderEdit();
+}
+$$("[data-mode]").forEach((b) => (b.onclick = () => setMode(b.dataset.mode)));
+
+function showCard() {
+  const d = cur();
+  if (!order.length) order = d.cards.map((_, i) => i);
+  idx = (idx + order.length) % order.length;
+  const c = d.cards[order[idx]];
+  $("#flash").classList.remove("flipped");
+  setTimeout(() => {
+    $("#term").textContent = c.term;
+    $("#def").textContent = c.definition;
+    $("#example").textContent = c.example || "";
+  }, 120);
+  $("#pos").textContent = $("#pos2").textContent = `${idx + 1} / ${order.length}`;
+  $("#src").textContent = d.src || d.title;
+  $("#kn").textContent = d.cards.filter((x) => x.known).length;
+  $("#ln").textContent = d.cards.filter((x) => x.learn).length;
+}
+const flip = () => $("#flash").classList.toggle("flipped");
+$("#flash").onclick = flip;
+$("#flash").onkeydown = (e) => { if (e.key === " " || e.key === "Enter") { e.preventDefault(); flip(); } };
+$("#next").onclick = () => { idx++; showCard(); };
+$("#prev").onclick = () => { idx--; showCard(); };
+function mark(known) {
+  const c = cur().cards[order[idx]];
+  c.known = known;
+  c.learn = !known;
+  save();
+  idx++;
+  showCard();
+  renderLists();
+}
+$("#know").onclick = () => mark(true);
+$("#dunno").onclick = () => mark(false);
+$("#shuffleBtn").onclick = () => { order = shuffle(order); idx = 0; showCard(); toast("Карточки перемешаны"); };
+$("#onlyLearning").onclick = () => {
+  const d = cur();
+  const l = d.cards.map((c, i) => (c.learn || !c.known ? i : -1)).filter((i) => i >= 0);
+  if (!l.length) { toast("Ты знаешь все карточки этой колоды!"); return; }
+  order = l; idx = 0; showCard();
+  toast(`Повторяем: ${cardsWord(l.length)}`);
+};
+document.addEventListener("keydown", (e) => {
+  if (!$("#view-study").classList.contains("show") || mode !== "cards" || /INPUT|TEXTAREA|SELECT/.test(e.target.tagName) || $("#codeDialog").open) return;
+  if (e.key === "ArrowRight") $("#next").click();
+  if (e.key === "ArrowLeft") $("#prev").click();
+  if (e.key === " " && e.target === document.body) { e.preventDefault(); flip(); }
+});
+
+/* test */
+let tq = [], ti = 0, tscore = 0;
+function startTest() { tq = shuffle(cur().cards.map((_, i) => i)); ti = 0; tscore = 0; renderQ(); }
+function renderQ() {
+  const d = cur(), box = $("#test");
+  if (ti >= tq.length) {
+    const pct = tq.length ? tscore / tq.length : 0;
+    box.innerHTML = `<div class="q result"><div class="num mono">РЕЗУЛЬТАТ</div><div class="big">${tscore} / ${tq.length}</div><p class="sub">${pct === 1 ? "Идеально. Можно идти на экзамен." : pct >= 0.7 ? "Хорошо! Повтори карточки, где ошибся." : "Есть что подучить — вернись к карточкам."}</p><div style="margin-top:20px;display:flex;gap:10px;justify-content:center;flex-wrap:wrap"><button class="btn btn-primary" id="again">Пройти ещё раз</button><button class="btn btn-ghost" id="toCards">К карточкам</button></div></div>`;
+    $("#again").onclick = startTest;
+    $("#toCards").onclick = () => setMode("cards");
+    return;
+  }
+  const i = tq[ti], card = d.cards[i], right = card.term;
+  let wrong = (card.distractors || []).filter((x) => x && x.trim().toLowerCase() !== right.trim().toLowerCase());
+  if (wrong.length < 3) {
+    const others = shuffle(d.cards.filter((_, j) => j !== i).map((c) => c.term)).filter((t) => !wrong.includes(t) && t !== right);
+    wrong = [...wrong, ...others];
+  }
+  const options = shuffle([right, ...shuffle(wrong).slice(0, 3)]);
+  box.innerHTML = `<div class="q"><div class="num mono">ВОПРОС ${ti + 1} ИЗ ${tq.length}</div><h3>${esc(card.definition)}</h3><div class="answers">${options.map((o, k) => `<button class="ans" data-k="${k}"><span class="k mono">${k + 1}</span><span>${esc(o)}</span></button>`).join("")}</div></div><div class="test-foot"><span class="score">Правильно: ${tscore}</span><button class="btn btn-primary" id="tnext" disabled>Дальше</button></div>`;
+  $$(".ans", box).forEach((b) => (b.onclick = () => {
+    $$(".ans", box).forEach((x) => { x.disabled = true; if (options[x.dataset.k] === right) x.classList.add("right"); });
+    if (options[b.dataset.k] === right) tscore++; else b.classList.add("wrong");
+    const n = $("#tnext"); n.disabled = false; n.focus();
+  }));
+  $("#tnext").onclick = () => { ti++; renderQ(); };
+}
+document.addEventListener("keydown", (e) => {
+  if (mode !== "test" || !$("#view-study").classList.contains("show")) return;
+  const b = $$("#test .ans")[Number(e.key) - 1];
+  if (b && !b.disabled) b.click();
+});
+
+/* write */
+let wq = [], wi = 0, wright = 0, wlock = false;
+const norm = (s) => s.toLowerCase().replace(/ё/g, "е").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+function lev(a, b) {
+  const dp = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    let prev = dp[0]; dp[0] = i;
+    for (let j = 1; j <= b.length; j++) {
+      const tmp = dp[j];
+      dp[j] = Math.min(dp[j] + 1, dp[j - 1] + 1, prev + (a[i - 1] === b[j - 1] ? 0 : 1));
+      prev = tmp;
+    }
+  }
+  return dp[b.length];
+}
+function startWrite() { wq = shuffle(cur().cards.map((_, i) => i)); wi = 0; wright = 0; renderW(); }
+function renderW() {
+  const d = cur();
+  if (wi >= wq.length) { toast(`Круг пройден: ${wright} из ${wq.length} верно. Начинаем заново`); startWrite(); return; }
+  wlock = false;
+  $("#wnum").textContent = `ОПРЕДЕЛЕНИЕ ${wi + 1} ИЗ ${wq.length}`;
+  $("#wdef").textContent = d.cards[wq[wi]].definition;
+  $("#win").value = "";
+  $("#wfb").textContent = "";
+  $("#wscore").textContent = `Верно: ${wright}`;
+  $("#win").focus({ preventScroll: true });
+}
+$("#wform").onsubmit = (e) => {
+  e.preventDefault();
+  if (wlock) return;
+  const right = cur().cards[wq[wi]].term, v = norm($("#win").value), r = norm(right);
+  if (!v) return;
+  wlock = true;
+  if (v === r) { wright++; $("#wfb").innerHTML = "<mark>Верно!</mark>"; setTimeout(() => { wi++; renderW(); }, 700); }
+  else if (lev(v, r) <= Math.max(1, Math.floor(r.length / 6))) { wright++; $("#wfb").innerHTML = `<mark>Почти!</mark> Правильно пишется: <b>${esc(right)}</b>`; setTimeout(() => { wi++; renderW(); }, 1600); }
+  else { $("#wfb").innerHTML = `Правильный ответ: <b>${esc(right)}</b>`; setTimeout(() => { wi++; renderW(); }, 2000); }
+};
+$("#wskip").onclick = () => {
+  if (wlock) return;
+  wlock = true;
+  $("#wfb").innerHTML = `Ответ: <b>${esc(cur().cards[wq[wi]].term)}</b>`;
+  setTimeout(() => { wi++; renderW(); }, 1800);
+};
+
+/* summary: tiny, safe Markdown (escaped first) */
+function md(src) {
+  const inline = (s) => esc(s).replace(/`([^`]+)`/g, "<code>$1</code>").replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>").replace(/(^|[^*])\*([^*\s][^*]*)\*/g, "$1<em>$2</em>");
+  const out = [];
+  let list = null;
+  const close = () => { if (list) { out.push(`</${list}>`); list = null; } };
+  for (const raw of String(src || "").split(/\r?\n/)) {
+    const line = raw.trimEnd();
+    let m;
+    if ((m = /^(#{1,3})\s+(.*)/.exec(line))) { close(); out.push(`<h${m[1].length + 1}>${inline(m[2])}</h${m[1].length + 1}>`); }
+    else if ((m = /^\s*[-*•]\s+(.*)/.exec(line))) { if (list !== "ul") { close(); out.push("<ul>"); list = "ul"; } out.push(`<li>${inline(m[1])}</li>`); }
+    else if ((m = /^\s*\d+[.)]\s+(.*)/.exec(line))) { if (list !== "ol") { close(); out.push("<ol>"); list = "ol"; } out.push(`<li>${inline(m[1])}</li>`); }
+    else if (!line.trim()) close();
+    else { close(); out.push(`<p>${inline(line)}</p>`); }
+  }
+  close();
+  return out.join("") || "<p class='hint'>Конспекта нет.</p>";
+}
+
+/* edit */
+function renderEdit() {
+  const d = cur();
+  $("#editList").innerHTML = d.cards.length
+    ? d.cards.map((c, i) => `<div class="edit-row" data-i="${i}"><span class="n mono">${i + 1}</span><textarea class="t" data-f="term" rows="1" aria-label="Термин ${i + 1}">${esc(c.term)}</textarea><textarea class="d" data-f="definition" rows="2" aria-label="Определение ${i + 1}">${esc(c.definition)}</textarea><button class="del" data-del="${i}" aria-label="Удалить карточку ${i + 1}">×</button></div>`).join("")
+    : `<p class="hint">В колоде нет карточек — добавь вручную или попроси ИИ ниже.</p>`;
+}
+$("#editList").addEventListener("input", (e) => {
+  const t = e.target.closest("textarea");
+  if (!t) return;
+  const d = cur(), i = Number(t.closest(".edit-row").dataset.i);
+  d.cards[i][t.dataset.f] = t.value;
+  if (t.dataset.f === "term") d.cards[i].distractors = d.cards[i].distractors || [];
+  save();
+});
+$("#editList").addEventListener("change", () => { renderLists(); openDeckHeader(); });
+$("#editList").onclick = (e) => {
+  const b = e.target.closest("[data-del]");
+  if (!b) return;
+  const d = cur(), i = Number(b.dataset.del);
+  const [removed] = d.cards.splice(i, 1);
+  save(); resetStudy(); renderEdit(); renderLists(); openDeckHeader();
+  toast("Карточка удалена", { label: "Вернуть", run: () => { d.cards.splice(i, 0, removed); save(); renderEdit(); renderLists(); openDeckHeader(); } });
+};
+const openDeckHeader = () => { const d = cur(); if (d) $("#studySub").textContent = `${cardsWord(d.cards.length)} · источник: ${d.src || "—"}`; };
+$("#addCard").onclick = () => {
+  cur().cards.push({ id: uid(), term: "", definition: "", example: "", distractors: [] });
+  save(); resetStudy(); renderEdit(); openDeckHeader();
+  const rows = $$("#editList .edit-row");
+  rows[rows.length - 1]?.querySelector("textarea").focus();
+};
+function download(name, text, type) {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([text], { type }));
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+const fileName = (d) => d.title.replace(/[\\/:*?"<>|]+/g, " ").trim().slice(0, 60) || "deck";
+$("#exportTsv").onclick = () => {
+  const d = cur(), clean = (s) => String(s).replace(/[\t\r\n]+/g, " ");
+  download(fileName(d) + ".txt", d.cards.map((c) => `${clean(c.term)}\t${clean(c.definition)}`).join("\n"), "text/plain;charset=utf-8");
+  toast("Скачано. В Quizlet: «Импорт» → разделитель Tab");
+};
+$("#exportJson").onclick = () => { const d = cur(); download(fileName(d) + ".json", JSON.stringify(d, null, 2), "application/json"); };
+$("#deleteDeck").onclick = () => {
+  const d = cur();
+  if (!confirm(`Удалить колоду «${d.title}»?`)) return;
+  const at = decks.indexOf(d);
+  decks.splice(at, 1);
+  save();
+  setCur(decks[0]?.id || "");
+  resetStudy();
+  go("library");
+  toast("Колода удалена", { label: "Вернуть", run: () => { decks.splice(at, 0, d); save(); setCur(d.id); renderLists(); } });
+};
+
+/* AI refine */
+$("#refineForm").onsubmit = async (e) => {
+  e.preventDefault();
+  const d = cur(), prompt = $("#refinePrompt").value.trim(), st = $("#refineStatus");
+  if (!prompt) { $("#refinePrompt").focus(); return; }
+  if (!status.ai) { toast("ИИ на сервере не подключён"); return; }
+  const btn = $("#refineBtn");
+  btn.disabled = true;
+  st.className = "hint small";
+  const t0 = Date.now();
+  const tick = setInterval(() => (st.textContent = `ИИ переделывает колоду… ${Math.round((Date.now() - t0) / 1000)} с`), 500);
+  try {
+    const { deck } = await api("/api/refine", { deck: d, prompt });
+    const before = JSON.parse(JSON.stringify(d));
+    const nd = deckFromAi(deck, {});
+    // keep progress marks for cards that survived the edit
+    const marks = new Map(d.cards.map((c) => [c.term.trim().toLowerCase(), c]));
+    d.cards = nd.cards.map((c) => { const old = marks.get(c.term.trim().toLowerCase()); return old ? { ...c, known: old.known, learn: old.learn } : c; });
+    d.title = nd.title || d.title;
+    d.summary = nd.summary || d.summary;
+    save();
+    resetStudy();
+    openDeck();
+    $("#refinePrompt").value = "";
+    st.textContent = "";
+    toast(`Колода обновлена: ${cardsWord(d.cards.length)}`, { label: "Отменить", run: () => { Object.assign(d, before); save(); resetStudy(); openDeck(); } });
+  } catch (err) {
+    st.className = "hint small err";
+    st.textContent = err.message;
+  } finally {
+    clearInterval(tick);
+    btn.disabled = false;
+    if (st.textContent.startsWith("ИИ переделывает")) st.textContent = "";
+  }
+};
+
+/* ---------------- boot ---------------- */
+if (!localStorage.getItem(KEY)) save();
+renderLists();
+checkStatus();
