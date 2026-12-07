@@ -98,21 +98,31 @@
               <button type="button" data-v="deep" aria-pressed="false">Подробно</button>
             </div>
           </fieldset>
-          <div class="row-2">
-            <label class="select-field">Язык карточек
-              <select id="lang">
-                <option value="auto">Как в лекции</option>
-                <option value="ru">Русский</option>
-                <option value="en">English</option>
-                <option value="uk">Українська</option>
-                <option value="kk">Қазақша</option>
-                <option value="de">Deutsch</option>
-                <option value="fr">Français</option>
-                <option value="es">Español</option>
-              </select>
-            </label>
-            <label class="opt"><input type="checkbox" id="wantSummary"> Краткий конспект лекции</label>
-          </div>
+          <fieldset class="seg-field">
+            <legend>Язык карточек</legend>
+            <div class="row-2 lang-row">
+              <label class="select-field">Лицевая сторона
+                <select id="langFront">
+                  <option value="auto">Как в лекции</option>
+                  <option value="ru">Русский</option>
+                  <option value="sk">Slovenčina</option>
+                  <option value="en">English</option>
+                  <option value="uk">Українська</option>
+                </select>
+              </label>
+              <label class="select-field">Обратная сторона
+                <select id="langBack">
+                  <option value="auto">Как в лекции</option>
+                  <option value="ru">Русский</option>
+                  <option value="sk">Slovenčina</option>
+                  <option value="en">English</option>
+                  <option value="uk">Українська</option>
+                </select>
+              </label>
+            </div>
+            <p class="hint small lang-hint">Лекция может быть на русском, словацком, английском или украинском — даже вперемешку. Например: термин на словацком, объяснение на русском.</p>
+          </fieldset>
+          <label class="opt"><input type="checkbox" id="wantSummary"> Краткий конспект лекции</label>
         </div>
 
         <div class="panel span-2 prompt-panel">
@@ -131,6 +141,7 @@
             <button type="button" class="chip-btn">Добавь примеры к каждому понятию</button>
             <button type="button" class="chip-btn">Объясняй простыми словами, как школьнику</button>
             <button type="button" class="chip-btn">Иностранные слова: слово — перевод</button>
+            <button type="button" class="chip-btn">Сохраняй словацкие термины как в лекции, с диакритикой</button>
           </div>
           <div class="gen-row">
             <p class="hint small" id="genHint">Обычно занимает от 20 секунд до пары минут — зависит от объёма.</p>
@@ -239,7 +250,7 @@
             <span class="ai-badge" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.8 4.6L18.5 9l-4.7 1.6L12 15l-1.8-4.4L5.5 9l4.7-1.4z"/></svg></span>
             <div>
               <h2 id="h-ai">Попросить ИИ изменить колоду</h2>
-              <p class="hint">Например: «добавь ещё 10 карточек про…», «сделай определения короче», «переведи на английский»</p>
+              <p class="hint">Например: «добавь ещё 10 карточек про…», «сделай определения короче», «переведи на словацкий»</p>
             </div>
           </div>
           <form class="ai-form" id="refineForm">
@@ -251,7 +262,8 @@
             <button type="button" class="chip-btn">Сделай определения короче</button>
             <button type="button" class="chip-btn">Убери повторы и слишком простые карточки</button>
             <button type="button" class="chip-btn">Добавь примеры</button>
-            <button type="button" class="chip-btn">Переведи на английский</button>
+            <button type="button" class="chip-btn">Переведи обратную сторону на русский</button>
+            <button type="button" class="chip-btn">Переведи всё на словацкий</button>
             <button type="button" class="chip-btn">Сделай вопросы как на экзамене</button>
           </div>
           <p class="hint small" id="refineStatus" aria-live="polite"></p>

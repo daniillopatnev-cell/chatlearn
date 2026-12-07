@@ -274,7 +274,7 @@ async function runJob(job) {
     fd.append("prompt", job.prompt);
     fd.append("options", JSON.stringify(job.options));
     const { deck } = await api("/api/generate", fd);
-    const d = deckFromAi(deck, { src: job.name, prompt: job.prompt, model: deck.model });
+    const d = deckFromAi(deck, { src: job.name, prompt: job.prompt, model: deck.model, frontLang: job.options.frontLang, backLang: job.options.backLang });
     decks.unshift(d);
     save();
     renderLists();
@@ -305,7 +305,7 @@ $("#genForm").onsubmit = (e) => {
     files: [...picked],
     text,
     prompt: $("#prompt").value.trim(),
-    options: { ...opts, language: $("#lang").value, summary: $("#wantSummary").checked },
+    options: { ...opts, frontLang: $("#langFront").value, backLang: $("#langBack").value, summary: $("#wantSummary").checked },
   };
   jobs.unshift(job);
   picked = [];
@@ -359,6 +359,10 @@ function showCard() {
     $("#term").textContent = c.term;
     $("#def").textContent = c.definition;
     $("#example").textContent = c.example || "";
+    // correct lang attribute -> right fonts, hyphenation and screen-reader voice for sk/uk/en cards
+    const lang = (v) => (v && v !== "auto" ? v : "");
+    $("#term").lang = lang(d.frontLang);
+    $("#def").lang = $("#example").lang = lang(d.backLang);
   }, 120);
   $("#pos").textContent = $("#pos2").textContent = `${idx + 1} / ${order.length}`;
   $("#src").textContent = d.src || d.title;
@@ -432,6 +436,8 @@ document.addEventListener("keydown", (e) => {
 /* write */
 let wq = [], wi = 0, wright = 0, wlock = false;
 const norm = (s) => s.toLowerCase().replace(/ё/g, "е").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+// Without accents/diacritics: "čiara" ≈ "ciara", "їжак" ≈ "іжак" — so a Russian keyboard is not a problem.
+const bare = (s) => s.normalize("NFD").replace(/\p{M}/gu, "").normalize("NFC");
 function lev(a, b) {
   const dp = Array.from({ length: b.length + 1 }, (_, j) => j);
   for (let i = 1; i <= a.length; i++) {
@@ -463,7 +469,8 @@ $("#wform").onsubmit = (e) => {
   if (!v) return;
   wlock = true;
   if (v === r) { wright++; $("#wfb").innerHTML = "<mark>Верно!</mark>"; setTimeout(() => { wi++; renderW(); }, 700); }
-  else if (lev(v, r) <= Math.max(1, Math.floor(r.length / 6))) { wright++; $("#wfb").innerHTML = `<mark>Почти!</mark> Правильно пишется: <b>${esc(right)}</b>`; setTimeout(() => { wi++; renderW(); }, 1600); }
+  else if (bare(v) === bare(r)) { wright++; $("#wfb").innerHTML = `<mark>Верно!</mark> С диакритикой пишется так: <b>${esc(right)}</b>`; setTimeout(() => { wi++; renderW(); }, 1600); }
+  else if (lev(bare(v), bare(r)) <= Math.max(1, Math.floor(r.length / 6))) { wright++; $("#wfb").innerHTML = `<mark>Почти!</mark> Правильно пишется: <b>${esc(right)}</b>`; setTimeout(() => { wi++; renderW(); }, 1600); }
   else { $("#wfb").innerHTML = `Правильный ответ: <b>${esc(right)}</b>`; setTimeout(() => { wi++; renderW(); }, 2000); }
 };
 $("#wskip").onclick = () => {

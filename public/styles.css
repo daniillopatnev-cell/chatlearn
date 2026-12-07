@@ -111,6 +111,8 @@ textarea:focus,input:focus,select:focus{background:var(--paper)}
 .row-2{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:16px;align-items:end}
 .select-field{display:flex;flex-direction:column;gap:6px;font-size:13px;font-weight:600}
 .select-field select{font-weight:400;font-size:14px}
+.lang-row{margin-top:0}
+.lang-hint{margin-top:8px}
 .opt{display:flex;align-items:center;gap:10px;font-size:14px;padding:10px 0;cursor:pointer}
 .opt input{accent-color:var(--ink);width:16px;height:16px}
 
