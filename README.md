@@ -8,7 +8,10 @@
 - **Карточки без ИИ (по умолчанию):** кнопка «Сделать карточки» работает мгновенно, бесплатно и без интернета к ИИ. Сайт находит в лекции:
   - определения вида «X — это Y», «X — Y», «X je Y», «X is Y», «X є Y», «Под X понимают Y», «Y называется X», «X sa nazýva Y», «X refers to / means Y»;
   - списки «термин — определение», «термин: определение», «термин ⇥ определение»;
-  - если определений мало — заголовки слайдов с пунктами под ними.
+  - «Этот процесс называют X» — определение берётся из предложения перед ним; «Продуктом X является Y» превращается в «Продукт X → Y»;
+  - **главные понятия лекции** — те, к которым текст возвращается чаще всего (с учётом падежей): по каждому делается карточка-пропуск «___ идёт на мембранах тилакоидов»;
+  - если определений мало — заголовки слайдов с пунктами под ними;
+  - **краткий конспект** — предложения, которые вместе покрывают больше всего главных понятий (вкладка «Конспект»).
 - **ZIP-архивы:** сайт распаковывает архив прямо в браузере (вместе с папками и вложенными архивами) и берёт из него лекции, наборы и фото; русские имена файлов из архивов Windows тоже читаются. Колоду Anki `.apkg` нужно сохранить в Anki как текст (`Экспорт → Notes in Plain Text`).
 - **Перенос готовых наборов:** экспорт Quizlet (табуляция, «—», «;» между карточками), Anki (.txt, вместе с HTML-разметкой и тегами), CSV и JSON-колоды Notably — переносятся как есть.
 - **Claude — только по кнопке:** «Сделать с ИИ» (термины и определения, вопросы и ответы или смешанный формат; подробность; язык сторон; краткий конспект; свои пожелания) и «Изменить» в колоде. Если сайт сам ничего не нашёл (фото, скан, текст без определений), он предложит «Сделать с ИИ» одной кнопкой.
@@ -21,7 +24,7 @@
 
 ## Открытый сайт
 
-**https://daniillopatnev-cell.github.io/chatlearn/** — открыт всем, без входа и регистрации. Карточки без ИИ, импорт Quizlet/Anki, тест и «Написание» работают полностью; колоды хранятся в браузере. Кнопки с Claude здесь не работают — для них есть версия на claude.ai ниже.
+**https://daniillopatnev-cell.github.io/chatlearn/** — запасная копия без входа и без ИИ (колоды хранятся в браузере). Основной адрес — notably.folioatlas.workers.dev.
 
 Сайт публикуется сам: при каждом пуше в `main`, который меняет `public/`, GitHub Actions копирует папку в ветку `gh-pages` (`.github/workflows/pages.yml`).
 
@@ -39,29 +42,26 @@
 
 Сайт устанавливается как приложение (кнопка «Установить» в Chrome/Edge, «На экран Домой» в Safari) и открывается без интернета.
 
-### Аккаунты: вход через Google и свой ключ Claude
+### Аккаунты и бесплатный ИИ
 
-На сайте можно войти через Google. Тогда колоды хранятся в аккаунте и открываются на любом устройстве, а в окне аккаунта можно подключить **свой ключ Claude API**: с ним работают «Сделать с ИИ» и «Изменить». Каждый платит за свои запросы сам; подписка claude.ai сторонним сайтам недоступна.
+На сайте можно войти через Google: колоды хранятся в аккаунте и открываются на любом устройстве, а кнопки «Сделать с ИИ» и «Изменить» работают **бесплатно** — на открытой модели Cloudflare Workers AI (Llama 3.3 70B, запасная — Llama 3.1 8B). У Workers AI бесплатная дневная квота на весь аккаунт Cloudflare, поэтому у каждого пользователя свой лимит: `FREE_AI_PER_DAY` запросов в день (по умолчанию 5). Бесплатная модель читает только текст и слабее Claude; Claude с фото — в версии на claude.ai.
 
 Как устроено (`worker/index.js`):
 
 - вход — Google Identity Services; сервер сам проверяет подпись токена Google и заводит сессию (cookie `HttpOnly`, `SameSite=Lax`, 30 дней);
-- колоды, пользователи и сессии — в базе Cloudflare D1, таблицы создаются сами при первом запросе;
-- ключ Claude шифруется AES-GCM секретом `KEY_SECRET` и в браузер не возвращается;
-- запрос к Claude собирает браузер (официальный SDK Anthropic, `public/vendor/anthropic.mjs`), а Worker только подставляет ключ и пропускает поток насквозь — поэтому хватает бесплатного тарифа Workers;
+- пользователи, сессии, колоды и счётчик запросов к ИИ — в базе Cloudflare D1, таблицы создаются сами;
+- `/api/free-ai` берёт материал и инструкции из `public/prompt.js`, просит модель ответить по JSON-схеме колоды и разбирает ответ, даже если он обёрнут в Markdown или оборван;
 - изменяющие запросы принимаются только со своей страницы (заголовок `x-notably` и проверка `Origin`).
 
-Пока не настроено, сайт работает как раньше — без входа. Включить (один раз):
-
-1. **Google Cloud Console** → APIs & Services → OAuth consent screen: тип External, название Notably, затем **Publish app**. Credentials → Create credentials → OAuth client ID → Web application, в **Authorized JavaScript origins** добавь `https://notably.folioatlas.workers.dev`. Скопируй Client ID.
-2. **Cloudflare** → Storage & databases → D1 → Create database `notably`. Скопируй Database ID.
-3. Cloudflare → Workers & Pages → notably → Settings → Variables and Secrets → Add → **Secret** `KEY_SECRET` — длинная случайная строка. Не меняй её потом: иначе сохранённые ключи перестанут читаться.
-4. Впиши Client ID и Database ID в `wrangler.jsonc`:
+Настройка (уже сделана для notably.folioatlas.workers.dev) — в `wrangler.jsonc`:
 
 ```jsonc
-"vars": { "GOOGLE_CLIENT_ID": "….apps.googleusercontent.com" },
+"vars": { "GOOGLE_CLIENT_ID": "….apps.googleusercontent.com", "FREE_AI_PER_DAY": "5" },
+"ai": { "binding": "AI" },
 "d1_databases": [{ "binding": "DB", "database_name": "notably", "database_id": "…" }]
 ```
+
+Client ID — в Google Cloud Console (OAuth client типа Web application, в Authorized JavaScript origins — адрес сайта; на экране согласия нужны ссылки на главную и на `privacy.html`). База — Cloudflare → D1 → Create database.
 
 ## Версия с Claude (на claude.ai)
 
@@ -120,8 +120,9 @@ public/            — сайт: index.html, styles.css, app.js, логотип 
 public/prompt.js   — инструкции для ИИ (общие для сервера и версии на claude.ai)
 public/extract.js  — чтение PDF/DOCX/PPTX прямо в браузере
 public/local.js    — карточки без ИИ: поиск определений (ru/uk/sk/en), импорт Quizlet/Anki/CSV/JSON
-public/account.js  — вход через Google, колоды в аккаунте, Claude со своим ключом
-worker/index.js    — Cloudflare Worker: /api/* для аккаунтов
+public/account.js  — вход через Google, колоды в аккаунте, бесплатный ИИ
+worker/index.js    — Cloudflare Worker: /api/* для аккаунтов и бесплатного ИИ
+public/privacy.html — политика конфиденциальности
 wrangler.jsonc     — настройка Cloudflare Workers
 public/vendor/     — pdf.js, mammoth, JSZip (обновить: npm run vendor)
 ```

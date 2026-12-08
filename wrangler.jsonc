@@ -1,5 +1,5 @@
 // Cloudflare Workers: the site is the static files in public/; worker/index.js
-// answers /api/* (Google sign-in, decks in the account, the user's own Claude key).
+// answers /api/* (Google sign-in, decks in the account, free AI on Workers AI).
 // Deploys on every push to main (Workers Builds) or with `npx wrangler deploy`.
 {
   "name": "notably",
@@ -9,8 +9,12 @@
   "preview_urls": true,
   "vars": {
     // OAuth client ID (Google Cloud → Clients → Web application); public by design.
-    "GOOGLE_CLIENT_ID": "232831452292-6oqmfmhgtnlse1dpau13jas545bpkial.apps.googleusercontent.com"
+    "GOOGLE_CLIENT_ID": "232831452292-6oqmfmhgtnlse1dpau13jas545bpkial.apps.googleusercontent.com",
+    // free AI requests per signed-in person per day (Workers AI free allowance is shared by the whole site)
+    "FREE_AI_PER_DAY": "5"
   },
+  // Free AI: open models on Cloudflare Workers AI
+  "ai": { "binding": "AI" },
   // Accounts, sessions and decks (tables are created by the Worker on first use).
   "d1_databases": [
     { "binding": "DB", "database_name": "notably", "database_id": "24feca7e-e760-4e07-ac63-a4fcedb3fa61" }

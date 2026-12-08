@@ -153,6 +153,39 @@ function toNominative(term) {
     .join(" ");
 }
 
+// «Этот процесс», «Такое явление», «Tento jav», «This process» — the definition is the sentence before.
+const THIS_ONE = /^(?:этот|эта|это|эти|такой|такая|такое|такие|данный|данная|данное|цей|ця|це|такий|така|таке|tento|táto|toto|tieto|taký|taká|takéto|this|these|such)\s+\p{L}+$/iu;
+
+// Role words in the instrumental case before «является / je»: «Продуктом X является Y».
+const ROLE_RU = /^(продукт|результат|итог|причин|основ|цел|задач|функци|част|пример|источник|признак|следстви|особенност|единиц|форм|вид|тип|условие|услови|этап|стади|фаз|метод|способ|средств)(?:ом|ем|ой|ей|ью|ию|ами|ями)$/i;
+const ROLE_SK = {
+  fázou: "fáza", úlohou: "úloha", funkciou: "funkcia", príčinou: "príčina", súčasťou: "súčasť", výsledkom: "výsledok",
+  produktom: "produkt", zdrojom: "zdroj", cieľom: "cieľ", príkladom: "príklad", jednotkou: "jednotka", podmienkou: "podmienka",
+  formou: "forma", metódou: "metóda", časťou: "časť", základom: "základ", dôsledkom: "dôsledok", typom: "typ", druhom: "druh",
+};
+const ADJ_SK = { prvou: "prvá", druhou: "druhá", treťou: "tretia", poslednou: "posledná", hlavnou: "hlavná", základnou: "základná", konečnou: "konečná", dôležitou: "dôležitá" };
+const RU_FIX = { продуктом: "продукт", результатом: "результат", итогом: "итог", примером: "пример", источником: "источник", признаком: "признак", следствием: "следствие", условием: "условие", этапом: "этап", методом: "метод", способом: "способ", средством: "средство", видом: "вид", типом: "тип" };
+
+/** «Продуктом темновой фазы» -> «Продукт темновой фазы», «Prvou fázou» -> «Prvá fáza»; null if not a role phrase. */
+function roleNominative(term) {
+  const ws = term.trim().split(/\s+/);
+  const lw = ws.map((w) => w.toLocaleLowerCase());
+  const keepCase = (src, to) => (/^\p{Lu}/u.test(src) ? to[0].toLocaleUpperCase() + to.slice(1) : to);
+  // Slovak: optional adjective + role noun
+  const skAt = lw.findIndex((w) => ROLE_SK[w]);
+  if (skAt === 0 || (skAt === 1 && ADJ_SK[lw[0]])) {
+    if (skAt === 1) ws[0] = keepCase(ws[0], ADJ_SK[lw[0]]);
+    ws[skAt] = keepCase(ws[skAt], ROLE_SK[lw[skAt]]);
+    return ws.join(" ");
+  }
+  // Russian: optional adjective («Первой», «Основной») + role noun
+  let at = ROLE_RU.test(lw[0]) ? 0 : ws.length > 1 && /(ой|ей|ым|им)$/.test(lw[0]) && ROLE_RU.test(lw[1]) ? 1 : -1;
+  if (at < 0) return null;
+  if (at === 1) ws[0] = keepCase(ws[0], lw[0].replace(/^(перв|втор)ой$/, "$1ая").replace(/^(.*)(н|ск|ческ|ж|ш|ч|щ|г|к|х)ой$/, "$1$2ая").replace(/ей$/, "яя").replace(/ым$/, "ый").replace(/им$/, "ий"));
+  ws[at] = keepCase(ws[at], RU_FIX[lw[at]] || toNominative(ws[at]).toLocaleLowerCase());
+  return ws.join(" ");
+}
+
 // [regex, which group is the term, which is the definition, term in instrumental case?]
 const PATTERNS = [
   // ru / uk: «X — это Y», «X — це Y», «X – Y» (sentence form)
@@ -228,17 +261,27 @@ export function lectureToCards(text) {
     if (p && termOk(niceTerm(p[0])) && clean(p[1]).length >= 2 && clean(p[1]).length <= 600) found.push({ term: niceTerm(p[0]), definition: niceDef(p[1]) });
   }
   // 2) definition sentences
+  let prev = "";
   for (const s of sentences(joinLines(text))) {
+    const before = prev;
+    prev = s;
     if (s.length > 500) continue;
     const body = s.replace(BULLET, "").replace(/[.!?…]+$/, "");
     for (const [re, ti, di, inst] of PATTERNS) {
       const m = re.exec(body);
       if (!m) continue;
-      const term = niceTerm(inst ? toNominative(m[ti]) : m[ti]);
-      if (!termOk(term) || !defOk(clean(m[di]))) continue;
+      let rawTerm = inst ? toNominative(m[ti]) : m[ti];
+      let def = m[di];
+      // «Продуктом темновой фазы является глюкоза»: the role is the question, the subject the answer
+      const role = roleNominative(rawTerm);
+      if (role) rawTerm = role;
+      const term = niceTerm(rawTerm);
+      // «Этот процесс называют циклом Кальвина»: what the process is was said one sentence earlier
+      if (THIS_ONE.test(clean(def)) && before && words(before) >= 4) def = before;
+      if (!termOk(term) || !defOk(clean(def))) continue;
       // "Это очень важно" / "This is the" — skip pronoun subjects
       if (/^(это|он|она|они|оно|воно|вона|вони|to|ten|tá|tie|this|that|it|they|there|here|which|кто|что|який|яка)$/i.test(term)) continue;
-      found.push({ term, definition: niceDef(m[di]) });
+      found.push({ term, definition: niceDef(def) });
       break;
     }
   }
@@ -274,7 +317,12 @@ const STOP_WORDS = new Set(`
 перед однак навіть вже ще тут там тоді зараз завжди саме свій своїх свою всіх весь вся всього інші інший інших одне була було були бути
 tento táto toto tieto tohto tejto také taký takže ktorý ktorá ktoré ktorí ktorých ktorým môže môžu možno medzi viac menej veľmi iba
 keď preto pretože potom pred však dokonca ešte teraz vždy často práve svoj svoje všetky všetkých celý jeden jedna jedno bola bolo boli
-byť alebo tiež teda ako pre pri prednáška kapitola príklad
+byť alebo tiež teda ako pre pri prednáška kapitola príklad prebieha prebiehajú vzniká vznikajú obsahuje obsahujú používa používajú
+nemá nemajú dochádza závisí závisia vyrába vyrábajú vstupuje vstupujú uvoľňuje uvoľňujú štiepi zapája tvorí tvoria slúži slúžia
+происходит происходят протекает протекают становится становятся зависит зависят содержит содержат образует образуют служит служат
+называют называется называются является являются используют используется поступает поступать выделяется связывается
+відбувається відбуваються залежить містить утворює служить називають називається використовують
+occurs occur takes place depends contains contain forms form used uses called
 this that these those with which while where when what from have has had were will would could should their there they them then
 than also into about only other such some more most many much very each both been being does doing over under after before between
 because through during without within upon among however therefore thus here your lecture chapter example
@@ -325,13 +373,41 @@ export function keyCards(text, { max = 20, skip = [] } = {}) {
       const y = t[k + 1];
       if (y && content(y.w, 3) && s.slice(x.i + x.w.length, y.i).trim() === "") add(`${x.s} ${y.s}`, `${x.w} ${y.w}`, seen, true);
     });
+    // a concept that opens a sentence is its subject: that spelling is the dictionary form
+    const [a, b, c] = t;
+    if (a && a.i <= 2) {
+      const mark = (key, form) => { const st = stats.get(key); if (st && !st.subject) st.subject = form; };
+      if (b && content(b.w, 3) && s.slice(a.i + a.w.length, b.i).trim() === "") {
+        mark(`${a.s} ${b.s}`, `${a.w} ${b.w}`);
+        // «Bunkové dýchanie prebieha…», «Световая фаза идёт…»: an adjective + noun subject
+        if (ADJ.test(a.w.toLocaleLowerCase()) || /(ové|ová|ový|ná|ný|né|ая|яя|ый|ий|ое|ее)$/i.test(a.w)) {
+          const st = stats.get(`${a.s} ${b.s}`);
+          if (st) st.n += 1;
+        }
+      }
+      if (content(a.w) && !ROLE_RU.test(a.w) && !ROLE_SK[a.w.toLocaleLowerCase()]) mark(a.s, a.w);
+      void c;
+    }
     return t;
   });
   const headStems = new Set(heads.flatMap((h) => toks(h).map((x) => x.s)));
   const skipStems = new Set(skip.map((t) => toks(t).map((x) => x.s).join(" ")));
 
   const formOf = (st) => {
+    if (st.subject) {
+      const f = st.subject;
+      return /^\p{Lu}/u.test(f.slice(1)) || isAbbr(f.split(" ")[0]) ? f : f[0].toLocaleLowerCase() + f.slice(1);
+    }
     const forms = [...st.forms.entries()];
+    const lows = forms.map(([f]) => f.toLocaleLowerCase());
+    // Slovak verbal nouns: «kvasení», «dýchaní» -> «kvasenie», «dýchanie»
+    if (lows.every((f) => !f.includes(" ") && /[nť]í$/.test(f))) return lows[0] + "e";
+    const nie = lows.find((f) => /[nť]ie$/.test(f));
+    if (nie) return nie;
+    // only oblique cases seen («воды», «dýchacom reťazci»): no good dictionary form, leave it out
+    if (lows.every((f) => !f.includes(" ") && /\p{Script=Cyrillic}/u.test(f) && /(ы|и|е|у|ю|ой|ом|ем|ах|ях|ами|ями|ов)$/.test(f) && !/(ие|ия)$/.test(f))) return null;
+    if (lows.every((f) => f.includes(" ") && /^\p{Script=Latin}/u.test(f) && /^\S+(om|ej|ou|ých|ými)\s/u.test(f))) return null;
+    if (lows.every((f) => !f.includes(" ") && /^\p{Script=Latin}/u.test(f) && /[^aeiouyáéíóúý](om|ou|ách|och|ami)$/u.test(f))) return null;
     // the shortest common spelling is usually the dictionary form; keep capitals only for names
     forms.sort((a, b) => b[1] - a[1] || a[0].length - b[0].length);
     const best = forms.reduce((a, b) => (b[0].length < a[0].length && b[1] >= a[1] / 2 ? b : a));
@@ -340,6 +416,13 @@ export function keyCards(text, { max = 20, skip = [] } = {}) {
     // «хлоропласта», «хлоропластах» and no feminine endings: a masculine noun, name it «хлоропласт»
     const ends = forms.map(([f]) => f.toLocaleLowerCase());
     const head = w.slice(0, -1);
+    // «световой фазы», «темновой фазе» (feminine, not nominative) -> «световая фаза»
+    const bi = /^(\p{Script=Cyrillic}+)(ой|ей) (\p{Script=Cyrillic}+?)(ы|и|е|у|ю|ой|ою)$/u.exec(w);
+    if (bi) {
+      const adj = bi[1] + (bi[2] === "ой" ? "ая" : "яя");
+      const noun = bi[3] + (/[кгхжшчщ]$/.test(bi[3]) && bi[4] === "и" ? "а" : bi[4] === "ю" || (bi[4] === "и" && /[ьлн]$/.test(bi[3])) ? "я" : "а");
+      return `${adj} ${noun}`;
+    }
     if (!w.includes(" ") && /[бвдзлмнпрстф]а$/.test(w) && ends.every((f) => f.startsWith(head) && /^(а|у|ом|е|ах|ам|ами|ов)$/.test(f.slice(head.length))) && ends.some((f) => /(ах|ом|ов|ам|ами)$/.test(f))) w = head;
     return w;
   };
@@ -378,6 +461,8 @@ export function keyCards(text, { max = 20, skip = [] } = {}) {
       if (!best || score > best.score) best = { si, score };
     });
     if (!best) continue;
+    const form = formOf(c.st);
+    if (!form) continue;
     used.add(best.si);
     const s = sents[best.si], t = sentToks[best.si];
     // blank out every mention of the concept
@@ -390,7 +475,7 @@ export function keyCards(text, { max = 20, skip = [] } = {}) {
       j += parts.length - 1;
     }
     out += s.slice(last);
-    cards.push({ term: niceTerm(formOf(c.st)), definition: niceDef(out) });
+    cards.push({ term: niceTerm(form), definition: niceDef(out) });
   }
   return cards;
 }
@@ -402,4 +487,54 @@ export function guessTitle(text, fallback) {
     .map((l) => l.trim())
     .find((l) => l && !l.startsWith("---") && !l.startsWith("[") && l.length <= 80 && words(l) <= 10);
   return (first || fallback || "").replace(/[.:;]+$/, "");
+}
+
+/**
+ * Short summary without AI: the sentences that carry most of the lecture's key
+ * concepts, in their original order, with the concept in bold. Markdown.
+ */
+export function summarize(text, { max = 8 } = {}) {
+  const lines = joinLines(text).split(/\n/).map((l) => l.trim()).filter((l) => l && !/^---.*---$/.test(l) && !/^\[.*\]$/.test(l));
+  const sents = lines
+    .filter((l) => !(l.length <= 80 && words(l) <= 9 && !/[.!?…:;]$/.test(l)))
+    .flatMap((p) => p.split(/(?<=[.!?…])\s+(?=[\p{Lu}«"„(\d])/u))
+    .map((s) => s.replace(BULLET, "").trim())
+    .filter((s) => words(s) >= 5 && s.length <= 300 && !/\?$/.test(s));
+  if (sents.length < 4) return "";
+  const toks = (s) => [...s.matchAll(/[\p{L}][\p{L}\p{M}'’-]*/gu)].map((m) => ({ w: m[0], s: stem(m[0]) })).filter((x) => content(x.w));
+  const df = new Map();
+  const sentToks = sents.map((s) => {
+    const t = toks(s);
+    for (const st of new Set(t.map((x) => x.s))) df.set(st, (df.get(st) || 0) + 1);
+    return t;
+  });
+  // Greedy cover: each next sentence is worth the key concepts the summary doesn't have yet.
+  const k = Math.max(3, Math.min(max, Math.round(sents.length / 3)));
+  const covered = new Map();
+  const pick = [];
+  const left = new Set(sents.map((_, i) => i));
+  while (pick.length < k && left.size) {
+    let best = null;
+    for (const i of left) {
+      let sc = 0;
+      for (const st of new Set(sentToks[i].map((x) => x.s))) {
+        const d = df.get(st) || 0;
+        if (d >= 2) sc += d / (1 + 2 * (covered.get(st) || 0));
+      }
+      sc = sc / Math.sqrt(Math.max(6, sentToks[i].length)) + (i === 0 ? 1 : 0);
+      if (!best || sc > best.sc) best = { i, sc };
+    }
+    if (!best || best.sc <= 0.3) break;
+    left.delete(best.i);
+    pick.push({ i: best.i, s: sents[best.i] });
+    for (const x of sentToks[best.i]) covered.set(x.s, (covered.get(x.s) || 0) + 1);
+  }
+  pick.sort((a, b) => a.i - b.i);
+  const bullets = pick.map(({ i, s }) => {
+    // bold the sentence's most frequent concept
+    const top = sentToks[i].filter((x) => (df.get(x.s) || 0) >= 2).sort((a, b) => df.get(b.s) - df.get(a.s))[0];
+    const line = top ? s.replace(top.w, `**${top.w}**`) : s;
+    return `- ${line}`;
+  });
+  return `## Главное\n\n${bullets.join("\n")}`;
 }

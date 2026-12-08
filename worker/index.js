@@ -2,20 +2,25 @@
 // Workers assets. This Worker answers /api/* only:
 //   - sign-in with Google (ID token from Google Identity Services) and sessions;
 //   - the signed-in user's decks, so they follow the account to every device;
-//   - the user's own Claude API key, stored encrypted, and a pass-through to the
-//     Claude API that adds that key. The browser builds the request with the
-//     Anthropic SDK; the Worker only streams bytes, which keeps its CPU time tiny
-//     and needs no libraries at all.
+//   - free AI for signed-in users: an open model on Cloudflare Workers AI makes
+//     or reworks a deck, with a daily limit per person (the free Workers AI
+//     allowance is shared by the whole site).
 //
-// Bindings (wrangler.jsonc / dashboard):
+// Bindings (wrangler.jsonc):
 //   DB               D1 database (tables are created on first use)
 //   GOOGLE_CLIENT_ID OAuth client ID of type "Web application" (not a secret)
-//   KEY_SECRET       secret used to encrypt the users' API keys
+//   AI               Workers AI
+//   FREE_AI_PER_DAY  AI requests per person per day (default 5)
+//   FREE_AI_MODEL    optional: model to try first
+import { SYSTEM, JSON_FORMAT, DECK_SCHEMA, cleanDeck } from "../public/prompt.js";
+
 const SESSION_COOKIE = "nb_session";
 const SESSION_DAYS = 30;
 const MAX_DECK_BYTES = 1_000_000;
 const MAX_DECKS = 1000;
-const ANTHROPIC_URL = "https://api.anthropic.com";
+// Open models on Workers AI, best first; the next one is tried if a model is missing or fails.
+const FREE_MODELS = ["@cf/meta/llama-3.3-70b-instruct-fp8-fast", "@cf/meta/llama-3.1-8b-instruct-fast"];
+const MAX_INPUT_CHARS = 36000; // fits the models' context with room for the answer
 
 export default {
   async fetch(req, env) {
@@ -51,7 +56,15 @@ async function route(req, env, url) {
   if (p === "/api/status" && m === "GET") {
     if (!accountsOn(env)) return json({ ai: false, accounts: false });
     const user = await currentUser(req, env);
-    return json({ ai: Boolean(user?.api_key_enc), accounts: true, googleClientId: env.GOOGLE_CLIENT_ID, user: user && publicUser(user) });
+    const freeAi = Boolean(env.AI);
+    return json({
+      ai: false,
+      accounts: true,
+      googleClientId: env.GOOGLE_CLIENT_ID,
+      freeAi,
+      freeLimit: dailyLimit(env),
+      user: user && { ...publicUser(user), freeLeft: freeAi ? dailyLimit(env) - (await usedToday(env, user.id)) : 0 },
+    });
   }
 
   if (!accountsOn(env)) throw new HttpError(404, "Вход на этом сайте не настроен");
@@ -71,14 +84,10 @@ async function route(req, env, url) {
     await env.DB.batch([
       env.DB.prepare("DELETE FROM decks WHERE user_id = ?").bind(user.id),
       env.DB.prepare("DELETE FROM sessions WHERE user_id = ?").bind(user.id),
+      env.DB.prepare("DELETE FROM ai_usage WHERE user_id = ?").bind(user.id),
       env.DB.prepare("DELETE FROM users WHERE id = ?").bind(user.id),
     ]);
     return json({ ok: true }, 200, { "set-cookie": sessionCookie("", 0, url) });
-  }
-  if (p === "/api/key" && m === "PUT") return saveKey(req, env, user);
-  if (p === "/api/key" && m === "DELETE") {
-    await env.DB.prepare("UPDATE users SET api_key_enc = NULL, api_key_hint = NULL WHERE id = ?").bind(user.id).run();
-    return json({ user: publicUser({ ...user, api_key_enc: null, api_key_hint: null }) });
   }
 
   if (p === "/api/decks" && m === "GET") {
@@ -92,9 +101,7 @@ async function route(req, env, url) {
     return json({ ok: true });
   }
 
-  if ((p === "/api/anthropic/v1/messages" && m === "POST") || (p === "/api/anthropic/v1/models" && m === "GET")) {
-    return passToClaude(req, env, user, p.slice("/api/anthropic".length) + url.search);
-  }
+  if (p === "/api/free-ai" && m === "POST") return freeAi(req, env, user);
 
   throw new HttpError(404, "Нет такого адреса");
 }
@@ -118,6 +125,8 @@ function ensureSchema(db) {
       db.prepare(`CREATE TABLE IF NOT EXISTS decks (
         user_id TEXT NOT NULL, id TEXT NOT NULL, data TEXT NOT NULL, updated_at INTEGER,
         PRIMARY KEY (user_id, id))`),
+      db.prepare(`CREATE TABLE IF NOT EXISTS ai_usage (
+        user_id TEXT NOT NULL, day TEXT NOT NULL, n INTEGER NOT NULL, PRIMARY KEY (user_id, day))`),
     ])
     .catch((e) => {
       schemaReady = null;
@@ -137,7 +146,7 @@ async function currentUser(req, env) {
     .first();
 }
 
-const publicUser = (u) => ({ name: u.name, email: u.email, picture: u.picture, hasKey: Boolean(u.api_key_enc), keyHint: u.api_key_hint || "" });
+const publicUser = (u) => ({ name: u.name, email: u.email, picture: u.picture });
 
 function cookie(req, name) {
   for (const part of (req.headers.get("cookie") || "").split(";")) {
@@ -169,7 +178,8 @@ async function signIn(req, env, url) {
     env.DB.prepare("DELETE FROM sessions WHERE expires_at < ?").bind(now),
   ]);
   const user = await env.DB.prepare("SELECT * FROM users WHERE id = ?").bind(claims.sub).first();
-  return json({ user: publicUser(user) }, 200, { "set-cookie": sessionCookie(token, SESSION_DAYS * 86400, url) });
+  const freeLeft = env.AI ? dailyLimit(env) - (await usedToday(env, user.id)) : 0;
+  return json({ user: { ...publicUser(user), freeLeft } }, 200, { "set-cookie": sessionCookie(token, SESSION_DAYS * 86400, url) });
 }
 
 async function signOut(req, env, url) {
@@ -249,71 +259,103 @@ async function putDeck(req, env, user, id) {
   return json({ ok: true });
 }
 
-/* ---------------- the user's Claude API key ---------------- */
-async function saveKey(req, env, user) {
-  if (!env.KEY_SECRET) throw new HttpError(503, "Владелец сайта ещё не включил хранение ключей (нет KEY_SECRET)");
-  const { key } = await req.json().catch(() => ({}));
-  const apiKey = typeof key === "string" ? key.trim() : "";
-  if (!/^sk-ant-[\w-]{20,}$/.test(apiKey)) {
-    throw new HttpError(400, "Это не похоже на ключ Claude API — он начинается с sk-ant-");
-  }
-  // The page checks the key right after saving (one small call through passToClaude) and removes it if Anthropic refuses it.
-  const enc = await encrypt(apiKey, user.id, env);
-  const hint = `${apiKey.slice(0, 7)}…${apiKey.slice(-4)}`;
-  await env.DB.prepare("UPDATE users SET api_key_enc = ?, api_key_hint = ? WHERE id = ?").bind(enc, hint, user.id).run();
-  return json({ user: publicUser({ ...user, api_key_enc: enc, api_key_hint: hint }) });
-}
+/* ---------------- free AI (Cloudflare Workers AI) ---------------- */
+const dailyLimit = (env) => Math.max(0, Number(env.FREE_AI_PER_DAY ?? 5) || 0);
+const today = () => new Date().toISOString().slice(0, 10);
 
-async function aesKey(env) {
-  const raw = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`notably-api-keys:${env.KEY_SECRET}`));
-  return crypto.subtle.importKey("raw", raw, "AES-GCM", false, ["encrypt", "decrypt"]);
-}
-
-async function encrypt(text, userId, env) {
-  const iv = crypto.getRandomValues(new Uint8Array(12));
-  const ct = await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: new TextEncoder().encode(userId) }, await aesKey(env), new TextEncoder().encode(text));
-  return `v1.${base64url(iv)}.${base64url(new Uint8Array(ct))}`;
-}
-
-async function decrypt(enc, userId, env) {
-  const [v, iv, ct] = enc.split(".");
-  if (v !== "v1") throw new Error("unknown key format");
-  const pt = await crypto.subtle.decrypt({ name: "AES-GCM", iv: unbase64url(iv), additionalData: new TextEncoder().encode(userId) }, await aesKey(env), unbase64url(ct));
-  return new TextDecoder().decode(pt);
+async function usedToday(env, userId) {
+  await ensureSchema(env.DB);
+  const row = await env.DB.prepare("SELECT n FROM ai_usage WHERE user_id = ? AND day = ?").bind(userId, today()).first();
+  return row?.n || 0;
 }
 
 /**
- * Streams the browser's request to the Claude API with the user's own key and
- * streams the answer back. Errors use the API's error shape, so the SDK in the
- * browser reports them like any other API error.
+ * Makes or reworks a deck with an open model. The page sends the material and the
+ * instructions (built by public/prompt.js); the answer is the deck as JSON.
  */
-async function passToClaude(req, env, user, apiPath) {
-  const fail = (status, type, message) => json({ type: "error", error: { type, message } }, status);
-  if (!user.api_key_enc) return fail(400, "notably_no_key", "Добавь свой ключ Claude в аккаунте");
-  let apiKey;
+async function freeAi(req, env, user) {
+  if (!env.AI) throw new HttpError(503, "Бесплатный ИИ на этом сайте не включён");
+  const used = await usedToday(env, user.id);
+  const limit = dailyLimit(env);
+  if (used >= limit) throw new HttpError(429, `На сегодня бесплатные запросы к ИИ закончились (${limit} в день). Завтра будут новые — а карточки без ИИ работают всегда.`, "limit");
+  const { input } = await req.json().catch(() => ({}));
+  if (typeof input !== "string" || !input.trim()) throw new HttpError(400, "Пустой запрос");
+  let text = input;
+  let cut = false;
+  if (text.length > MAX_INPUT_CHARS) {
+    // keep the instructions at the end, shorten the material
+    const tail = text.slice(-4000);
+    text = text.slice(0, MAX_INPUT_CHARS - tail.length) + "\n[…материал сокращён…]\n" + tail;
+    cut = true;
+  }
+  const messages = [
+    { role: "system", content: `${SYSTEM}\n\n${JSON_FORMAT}` },
+    { role: "user", content: text },
+  ];
+  const models = [...new Set([env.FREE_AI_MODEL, ...FREE_MODELS].filter(Boolean))];
+  let lastErr = null;
+  for (const model of models) {
+    for (const jsonMode of [true, false]) {
+      let out;
+      try {
+        out = await env.AI.run(model, {
+          messages,
+          max_tokens: 4096,
+          temperature: 0.3,
+          ...(jsonMode ? { response_format: { type: "json_schema", json_schema: DECK_SCHEMA } } : {}),
+        });
+      } catch (e) {
+        const msg = String(e?.message || e);
+        if (/4006|daily free allocation|neurons/i.test(msg)) {
+          throw new HttpError(429, "Бесплатный ИИ на сегодня исчерпан для всего сайта. Попробуй завтра — а карточки без ИИ работают всегда.", "quota");
+        }
+        lastErr = msg;
+        continue;
+      }
+      const deck = parseDeck(out);
+      if (deck?.cards.length) {
+        await env.DB.prepare(
+          `INSERT INTO ai_usage (user_id, day, n) VALUES (?, ?, 1)
+           ON CONFLICT(user_id, day) DO UPDATE SET n = n + 1`,
+        ).bind(user.id, today()).run();
+        return json({ deck: { ...deck, model }, left: limit - used - 1, cut });
+      }
+      lastErr = "unreadable answer";
+    }
+  }
+  console.error("free AI failed:", lastErr);
+  throw new HttpError(502, "ИИ не справился с этим материалом. Попробуй ещё раз, сократи текст или сделай карточки без ИИ.");
+}
+
+/** The model's answer as a clean deck; tolerates code fences, <think> blocks and a cut-off ending. */
+function parseDeck(out) {
+  let raw = out?.response ?? out?.choices?.[0]?.message?.content ?? out;
+  if (raw && typeof raw === "object") return safeClean(raw);
+  if (typeof raw !== "string") return null;
+  raw = raw.replace(/<think>[\s\S]*?<\/think>/g, "").replace(/```(?:json)?/g, "");
+  const start = raw.indexOf("{");
+  if (start < 0) return null;
+  raw = raw.slice(start);
   try {
-    apiKey = await decrypt(user.api_key_enc, user.id, env);
+    return safeClean(JSON.parse(raw.slice(0, raw.lastIndexOf("}") + 1)));
   } catch {
-    return fail(400, "notably_no_key", "Сохранённый ключ не читается — добавь его заново");
+    // cut off mid-way: keep the cards that are complete
+    const lastCard = raw.lastIndexOf("},");
+    if (lastCard < 0) return null;
+    try {
+      return safeClean(JSON.parse(raw.slice(0, lastCard + 1) + "]}"));
+    } catch {
+      return null;
+    }
   }
-  // The same header the Anthropic SDK itself sends the key in.
-  const headers = new Headers({ "content-type": "application/json", authorization: `Bearer ${apiKey}` });
-  for (const h of ["anthropic-version", "anthropic-beta", "accept"]) {
-    const v = req.headers.get(h);
-    if (v) headers.set(h, v);
+}
+
+function safeClean(d) {
+  try {
+    return cleanDeck(d);
+  } catch {
+    return null;
   }
-  const upstream = await fetch(`${env.ANTHROPIC_BASE_URL || ANTHROPIC_URL}${apiPath}`, {
-    method: req.method,
-    headers,
-    body: req.method === "POST" ? req.body : undefined,
-  });
-  const out = new Headers();
-  for (const h of ["content-type", "request-id", "retry-after", "x-should-retry"]) {
-    const v = upstream.headers.get(h);
-    if (v) out.set(h, v);
-  }
-  out.set("cache-control", "no-store");
-  return new Response(upstream.body, { status: upstream.status, headers: out });
 }
 
 /* ---------------- helpers ---------------- */

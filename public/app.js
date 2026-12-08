@@ -241,14 +241,24 @@ async function generate(job, onProgress) {
   const { extractFiles, expandZips } = await import("./extract.js");
   const unzipped = await expandZips(job.files);
   job.notes = unzipped.notes;
-  if (ai.mode === "claude" || ai.mode === "account") {
+  if (ai.mode === "claude" || ai.mode === "free") {
     const { generateInstruction } = await import("./prompt.js");
-    const { docs, images, notes } = await extractFiles(unzipped.files, { maxImages: ai.maxImages });
+    let files = unzipped.files;
+    if (ai.mode === "free") {
+      // the free model reads text only
+      const pics = files.filter((f) => /\.(png|jpe?g|webp|gif)$/i.test(f.name) || f.type.startsWith("image/"));
+      if (pics.length) {
+        unzipped.notes.push(`фото пропущены (${pics.length}) — их читает только Claude на claude.ai`);
+        files = files.filter((f) => !pics.includes(f));
+      }
+      if (!files.length && !job.text) throw new Error("Бесплатный ИИ читает только текст, а здесь одни фото. Открой версию сайта на claude.ai — там Claude читает фото.");
+    }
+    const { docs, images, notes } = await extractFiles(files, { maxImages: ai.maxImages });
     if (job.text) docs.push({ name: "Вставленный текст", text: job.text });
     job.notes = [...unzipped.notes, ...notes];
     const material = docs.map((d) => `<document name="${d.name.replace(/"/g, "'")}">\n${d.text}\n</document>`).join("\n\n");
     const input = `${material}\n\n${generateInstruction(job.options, job.prompt)}`;
-    if (ai.mode === "account") return askViaAccount(input, images, onProgress);
+    if (ai.mode === "free") return askFree(input);
     return { ...(await askClaude(input, images, onProgress)), model: "claude.ai" };
   }
   const fd = new FormData();
@@ -264,9 +274,9 @@ async function refine(deck, prompt, onProgress) {
     const { refineInstruction } = await import("./prompt.js");
     return askClaude(refineInstruction(deck, prompt), [], onProgress);
   }
-  if (ai.mode === "account") {
+  if (ai.mode === "free") {
     const { refineInstruction } = await import("./prompt.js");
-    return askViaAccount(refineInstruction(deck, prompt), [], onProgress);
+    return askFree(refineInstruction(deck, prompt));
   }
   return (await api("api/refine", { deck, prompt })).deck;
 }
@@ -314,23 +324,32 @@ function deckFromAi(ai, extra) {
   };
 }
 
-/* ---------------- accounts (public site): Google sign-in, decks in the account, own Claude key ---------------- */
-let me = null; // signed-in user: {name, email, picture, hasKey, keyHint}
+/* ---------------- accounts (public site): Google sign-in, decks in the account, free AI ---------------- */
+let me = null; // signed-in user: {name, email, picture, freeLeft}
 let acc = null; // ./account.js, loaded only where accounts are on
 
-/** True if Claude can be called now; otherwise explains what is missing (and opens the right window). */
+const timesWord = (n) => `${n} ${plural(n, "раз", "раза", "раз")}`;
+
+/** True if the AI can be called now; otherwise explains what is missing (and opens the right window). */
 function needAi() {
+  if (ai.mode === "free" && me && me.freeLeft <= 0) {
+    toast(`На сегодня бесплатные запросы к ИИ закончились (${status.freeLimit} в день). Карточки без ИИ работают всегда.`);
+    return false;
+  }
   if (ai.mode) return true;
-  if (!ai.checked) toast("Claude ещё подключается — подожди пару секунд");
-  else if (status.accounts && !me) { closeMenu(); $("#loginDialog").showModal(); }
-  else if (status.accounts) { openAccount(); keyMsg("Добавь свой ключ Claude — без него кнопки с ИИ не работают"); }
-  else toast("Claude здесь не подключён — открой сайт на claude.ai. Без ИИ работает кнопка «Сделать карточки»");
+  if (!ai.checked) toast("ИИ ещё подключается — подожди пару секунд");
+  else if (status.accounts && status.freeAi && !me) { closeMenu(); $("#loginDialog").showModal(); }
+  else toast("ИИ здесь не подключён. Без ИИ работает кнопка «Сделать карточки», а Claude — в версии сайта на claude.ai");
   return false;
 }
 
 async function setupAccounts() {
   acc = await import("./account.js");
   $("#accountBox").hidden = false;
+  if (status.freeAi) {
+    $$("[data-free]").forEach((el) => (el.textContent = el.dataset.free));
+    $("#loginLimit").textContent = timesWord(status.freeLimit);
+  }
   setUser(status.user || null);
   if (me) attachCloud(acc.deckStore, "Колоды сохраняются в твоём аккаунте — открываются на любом устройстве");
   acc.renderGoogleButtons(status.googleClientId, $$("[data-gbtn]"), onGoogleCredential).catch(() => {
@@ -340,19 +359,20 @@ async function setupAccounts() {
 
 function setUser(user) {
   me = user;
-  ai.mode = me?.hasKey ? "account" : null;
-  ai.maxImages = 20;
+  ai.mode = me && status.freeAi ? "free" : null;
+  ai.maxImages = 0;
   $(".account-box .signed-out").hidden = Boolean(me);
   $("#accountBtn").hidden = !me;
   if (me) {
     $("#accountName").textContent = me.name || me.email;
-    $("#accountKey").textContent = me.hasKey ? `Claude: ${me.keyHint}` : "Claude не подключён";
+    $("#accountKey").textContent = status.freeAi ? `ИИ сегодня: ещё ${timesWord(Math.max(0, me.freeLeft))}` : me.email || "";
     const pic = $("#accountPic");
     if (me.picture) pic.src = me.picture; else pic.removeAttribute("src");
   }
-  if (!me) showAiStatus(false, "Войди через Google и добавь свой ключ Claude — тогда заработают «Сделать с ИИ» и «Изменить». Без входа работает всё остальное.");
-  else if (!me.hasKey) showAiStatus(false, "Добавь свой ключ Claude: нажми на свой аккаунт выше.");
-  else showAiStatus(true, "Подключён твой ключ. Используется только по кнопкам «Сделать с ИИ» и «Изменить».");
+  if (!status.freeAi) showAiStatus(false, "Сайт работает без ИИ. Claude доступен в версии сайта на claude.ai.");
+  else if (!me) showAiStatus(false, `Войди через Google — и кнопки «Сделать с ИИ» и «Изменить» заработают бесплатно (${timesWord(status.freeLimit)} в день). Без входа работает всё остальное.`);
+  else if (me.freeLeft > 0) showAiStatus(true, `Бесплатный ИИ: сегодня ещё ${timesWord(me.freeLeft)}. Используется только по кнопкам «Сделать с ИИ» и «Изменить».`);
+  else showAiStatus(false, "Бесплатный ИИ на сегодня закончился — завтра будет снова. Карточки без ИИ работают всегда.");
 }
 
 async function onGoogleCredential(credential) {
@@ -362,68 +382,33 @@ async function onGoogleCredential(credential) {
     setUser(user);
     toast(`Привет, ${user.name?.split(" ")[0] || user.email}!`);
     await attachCloud(acc.deckStore, "Колоды сохраняются в твоём аккаунте — открываются на любом устройстве");
-    if (!user.hasKey) { openAccount(); keyMsg("Остался один шаг — вставь свой ключ Claude"); }
   } catch (e) {
     toast(e.message);
   }
 }
 
-async function askViaAccount(input, images, onProgress) {
+/** Deck from the free AI on the server; keeps the "requests left today" up to date. */
+async function askFree(input) {
   try {
-    return await acc.askAccount(input, images, onProgress);
+    const { deck, left, cut } = await acc.freeAi(input);
+    if (me) setUser({ ...me, freeLeft: left });
+    if (cut) toast("Материал длинный — ИИ прочитал только его начало. Для длинных лекций лучше делать несколько колод");
+    return deck;
   } catch (e) {
     if (e.code === "signed_out") { setUser(null); detachCloud(); }
-    if (e.code === "no_key" && me) setUser({ ...me, hasKey: false, keyHint: "" });
+    if (e.code === "limit" && me) setUser({ ...me, freeLeft: 0 });
     throw e;
   }
-}
-
-function keyMsg(text, kind = "") {
-  const m = $("#keyMsg");
-  m.textContent = text;
-  m.className = "key-msg " + kind;
 }
 
 function openAccount() {
   closeMenu();
   $("#accWho").textContent = me ? `${me.name || ""} · ${me.email || ""}` : "";
-  $("#keyNow").hidden = !me?.hasKey;
-  $("#keyHint").textContent = me?.keyHint || "";
-  $("#keyRemove").hidden = !me?.hasKey;
-  $("#keySave").textContent = me?.hasKey ? "Заменить ключ" : "Сохранить ключ";
-  $("#keyInput").value = "";
-  keyMsg("");
+  $("#freeLeft").textContent = !status.freeAi ? "Бесплатный ИИ на этом сайте не включён." : me?.freeLeft > 0 ? `Сегодня осталось: ${timesWord(me.freeLeft)} из ${status.freeLimit}.` : `На сегодня запросы закончились — завтра снова ${timesWord(status.freeLimit)}.`;
   if (!$("#accountDialog").open) $("#accountDialog").showModal();
-  $("#keyInput").focus();
 }
 
 $("#accountBtn").onclick = openAccount;
-$("#keySave").onclick = async () => {
-  const key = $("#keyInput").value.trim();
-  if (!key) { keyMsg("Вставь ключ в поле выше", "err"); return; }
-  const b = $("#keySave");
-  b.disabled = true;
-  keyMsg("Проверяю ключ у Anthropic…");
-  try {
-    const { user, unchecked } = await acc.saveKey(key);
-    setUser(user);
-    openAccount();
-    keyMsg(unchecked ? "Ключ сохранён, но проверить его сейчас не удалось — Anthropic не ответил" : "Ключ подключён — теперь работают «Сделать с ИИ» и «Изменить»", "ok");
-  } catch (e) {
-    keyMsg(e.message, "err");
-  } finally {
-    b.disabled = false;
-  }
-};
-$("#keyInput").onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); $("#keySave").click(); } };
-$("#keyRemove").onclick = async () => {
-  try {
-    const { user } = await acc.removeKey();
-    setUser(user);
-    openAccount();
-    keyMsg("Ключ удалён с сервера", "ok");
-  } catch (e) { keyMsg(e.message, "err"); }
-};
 $("#signOutBtn").onclick = async () => {
   try { await acc.signOut(); } catch { /* the server drops the session on its own when it expires */ }
   acc.disableGoogleAutoSelect();
@@ -446,8 +431,8 @@ $("#deleteAccBtn").onclick = async () => {
     $("#accountDialog").close();
     setUser(null);
     detachCloud();
-    toast("Аккаунт удалён вместе с ключом и колодами из облака");
-  } catch (e) { keyMsg(e.message, "err"); }
+    toast("Аккаунт удалён вместе с колодами из облака");
+  } catch (e) { toast(e.message); }
 };
 
 /* ---------------- navigation ---------------- */
@@ -552,22 +537,29 @@ async function localGenerate(job) {
     }
   }
   if (job.text) texts.push({ name: "", text: job.text });
+  const lectureText = [];
   for (const t of texts) {
     const base = t.name.replace(/\.[^.]+$/, "");
     const set = L.parseSet(t.text, t.name);
     if (set) { cards.push(...set); title ||= base; continue; }
     const found = L.lectureToCards(t.text);
-    if (!found.length) notes.push(`${t.name || "Текст"}: определений не нашлось`);
-    cards.push(...found);
+    // the lecture's main concepts, as fill-in-the-blank cards («___ идёт на мембранах тилакоидов»)
+    const size = t.text.split(/\s+/).length;
+    const keys = L.keyCards(t.text, { skip: found.map((c) => c.term), max: Math.max(5, Math.min(25, Math.round(size / 50))) });
+    if (!found.length && !keys.length) notes.push(`${t.name || "Текст"}: главного не нашлось`);
+    cards.push(...found, ...keys);
+    lectureText.push(t.text);
     title ||= L.guessTitle(t.text, base);
   }
+  // a short summary of the lecture(s), for the «Конспект» tab
+  if (!summary && lectureText.length) summary = L.summarize(lectureText.join("\n\n"));
   if (!title && cards.length) title = cards.slice(0, 2).map((c) => c.term).join(", ") + (cards.length > 2 ? "…" : "");
   const seen = new Set();
   let out = cards.filter((c) => { const k = c.term.toLocaleLowerCase(); if (seen.has(k)) return false; seen.add(k); return true; });
   if (job.options.count && job.options.count !== "auto") out = out.slice(0, Number(job.options.count));
   job.notes = notes;
   if (!out.length) {
-    throw new Error(`Сайт сам не нашёл пар «термин — определение»${notes.length ? ` (${notes.join("; ")})` : ""}. Нажми «Сделать с ИИ» — Claude разберёт любой текст и фото.`);
+    throw new Error(`Сайт сам не нашёл, из чего сделать карточки${notes.length ? ` (${notes.join("; ")})` : ""}. Попробуй «Сделать с ИИ».`);
   }
   return { title, summary, cards: out.map((c) => ({ example: "", distractors: [], ...c })), model: "local" };
 }
@@ -587,7 +579,7 @@ function renderQueue() {
         badge = `<span class="status">${j.mode === "ai" ? "ИИ работает" : "Обрабатываю"}</span>`;
         bar = `<div class="bar busy"><span></span></div>`;
       } else if (j.state === "done") {
-        meta = esc(`${cardsWord(j.count)} · ${j.mode === "ai" ? `Claude · ${sec} с` : "без ИИ"}${j.summary ? " · с конспектом" : ""}${j.notes?.length ? " · " + j.notes.join("; ") : ""}`);
+        meta = esc(`${cardsWord(j.count)} · ${j.mode === "ai" ? `${ai.mode === "free" ? "ИИ" : "Claude"} · ${sec} с` : "без ИИ"}${j.summary ? " · с конспектом" : ""}${j.notes?.length ? " · " + j.notes.join("; ") : ""}`);
         badge = `<button class="btn btn-marker" data-open="${j.deckId}">Учить</button>`;
         bar = `<div class="bar"><span style="width:100%"></span></div>`;
       } else {

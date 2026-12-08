@@ -41,7 +41,7 @@
     </div>
     <div class="account-box" id="accountBox" hidden>
       <div class="signed-out">
-        <p>Войди — колоды будут в аккаунте на всех устройствах, и можно подключить свой Claude.</p>
+        <p>Войди — колоды будут в аккаунте на всех устройствах, и заработает бесплатный ИИ.</p>
         <div class="g-btn" data-gbtn></div>
       </div>
       <button type="button" class="signed-in" id="accountBtn" hidden>
@@ -51,7 +51,7 @@
     </div>
     <div class="ai-status" id="aiStatus">
       <span class="dot"></span>
-      <div><strong>Claude — по желанию</strong><span id="aiStatusText">Проверяю подключение…</span><span id="syncNote" class="sync-note" hidden></span></div>
+      <div><strong data-free="ИИ — по желанию">Claude — по желанию</strong><span id="aiStatusText">Проверяю подключение…</span><span id="syncNote" class="sync-note" hidden></span></div>
     </div>
   </aside>
   <div class="scrim" id="scrim" hidden></div>
@@ -63,7 +63,7 @@
         <div>
           <button class="btn btn-ghost menu-btn" data-menu aria-label="Открыть меню">Меню</button>
           <h1 id="h-import">Кидай лекции — <mark>получай карточки</mark></h1>
-          <p class="sub">Сайт сам найдёт термины и определения и перенесёт готовые наборы из Quizlet и Anki. Claude подключается, только когда ты сам его позовёшь.</p>
+          <p class="sub">Сайт сам найдёт термины и определения и перенесёт готовые наборы из Quizlet и Anki. <span data-free="ИИ подключается, только когда ты сам его позовёшь.">Claude подключается, только когда ты сам его позовёшь.</span></p>
         </div>
       </div>
 
@@ -88,7 +88,7 @@
 
         <div class="panel quick-panel">
           <h2>Сделать карточки сразу</h2>
-          <p class="hint">Без ИИ, бесплатно и за секунду. Сайт находит в лекции определения вида «X — это Y», «X je Y», «X is Y», «Под X понимают Y», списки «термин — определение», заголовки слайдов с пунктами — и переносит наборы из Quizlet, Anki и CSV как есть.</p>
+          <p class="hint">Без ИИ, бесплатно и за секунду. Сайт находит определения («X — это Y», «X je Y», «X is Y», «Под X понимают Y», списки «термин — определение»), выделяет главные понятия лекции и делает по ним карточки-пропуски, пишет краткий конспект — а наборы из Quizlet, Anki и CSV переносит как есть.</p>
           <fieldset class="seg-field">
             <legend>Сколько карточек</legend>
             <div class="seg" data-opt="count">
@@ -99,14 +99,14 @@
             </div>
           </fieldset>
           <button class="btn btn-primary btn-lg quick-btn" type="submit" id="genBtn" value="local">Сделать карточки</button>
-          <p class="hint small">Фото и сканы без текста сайт сам не прочитает — для них нужен Claude ниже.</p>
+          <p class="hint small" data-free="Фото и сканы без текста сайт не прочитает — их читает Claude в версии сайта на claude.ai.">Фото и сканы без текста сайт сам не прочитает — для них нужен Claude ниже.</p>
         </div>
 
         <details class="panel span-2 ai-gen" id="aiBox">
           <summary>
             <span class="ai-badge" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.8 4.6L18.5 9l-4.7 1.6L12 15l-1.8-4.4L5.5 9l4.7-1.4z"/></svg></span>
-            <span><strong>Сделать с ИИ — Claude</strong><span class="optional">по желанию</span>
-            <span class="hint">Подключается только по кнопке ниже: поймёт сложный текст, фото и сканы, переведёт на нужный язык, учтёт твои пожелания</span></span>
+            <span><strong data-free="Сделать с бесплатным ИИ">Сделать с ИИ — Claude</strong><span class="optional">по желанию</span>
+            <span class="hint" data-free="Подключается только по кнопке ниже: разберёт текст без явных определений, переведёт на нужный язык, учтёт твои пожелания. Нужен вход через Google.">Подключается только по кнопке ниже: поймёт сложный текст, фото и сканы, переведёт на нужный язык, учтёт твои пожелания</span></span>
           </summary>
           <div class="ai-grid">
             <div>
@@ -168,7 +168,7 @@
             </div>
           </div>
           <div class="gen-row">
-            <p class="hint small" id="genHint">Claude обычно отвечает от 20 секунд до пары минут.</p>
+            <p class="hint small" id="genHint" data-free="Бесплатный ИИ (Cloudflare) отвечает за 10–60 секунд и читает только текст. Он слабее Claude — проверь карточки.">Claude обычно отвечает от 20 секунд до пары минут.</p>
             <button class="btn btn-marker btn-lg" type="submit" id="aiGenBtn" value="ai">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.8 4.6L18.5 9l-4.7 1.6L12 15l-1.8-4.4L5.5 9l4.7-1.4z"/><path d="M19 15l.8 2 2 .8-2 .7-.8 2-.8-2-2-.7 2-.8z"/></svg>
               Сделать с ИИ</button>
@@ -274,7 +274,7 @@
             <span class="ai-badge" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.8 4.6L18.5 9l-4.7 1.6L12 15l-1.8-4.4L5.5 9l4.7-1.4z"/></svg></span>
             <div>
               <h2 id="h-ai">Попросить ИИ изменить колоду <span class="optional">по желанию</span></h2>
-              <p class="hint">Claude подключится только по кнопке. Например: «добавь ещё 10 карточек про…», «сделай определения короче», «переведи на словацкий»</p>
+              <p class="hint"><span data-free="ИИ подключится только по кнопке.">Claude подключится только по кнопке.</span> Например: «добавь ещё 10 карточек про…», «сделай определения короче», «переведи на словацкий»</p>
             </div>
           </div>
           <form class="ai-form" id="refineForm">
@@ -310,8 +310,8 @@
 
 <dialog id="loginDialog" aria-labelledby="loginTitle">
   <form method="dialog">
-    <h2 id="loginTitle">Войди, чтобы подключить Claude</h2>
-    <p class="hint">Claude работает через твой собственный ключ API — он хранится в твоём аккаунте. Вход через Google, без пароля. <a href="privacy.html" target="_blank">Что хранит сайт</a>.</p>
+    <h2 id="loginTitle">Войди, чтобы пользоваться ИИ</h2>
+    <p class="hint">Бесплатный ИИ доступен после входа — <span id="loginLimit">несколько раз</span> в день. Колоды тоже будут сохраняться в аккаунте. Вход через Google, без пароля. <a href="privacy.html" target="_blank">Что хранит сайт</a>.</p>
     <div class="g-btn" data-gbtn></div>
     <div class="dialog-actions"><button class="btn btn-ghost" value="cancel">Закрыть</button></div>
   </form>
@@ -321,15 +321,10 @@
   <form method="dialog" id="accountForm">
     <h2 id="accTitle">Аккаунт</h2>
     <p class="hint" id="accWho"></p>
-    <h3>Твой ключ Claude</h3>
-    <p class="hint">Нужен для кнопок «Сделать с ИИ» и «Изменить». Возьми его в <a href="https://console.anthropic.com/settings/keys" target="_blank" rel="noopener">Claude Console → API Keys</a>. Запросы оплачиваешь ты по тарифам Anthropic (подписка claude.ai сюда не подходит). Ключ хранится на сервере зашифрованным и в браузер обратно не отдаётся.</p>
-    <p class="key-now" id="keyNow" hidden>Сейчас подключён: <span class="mono" id="keyHint"></span></p>
-    <input id="keyInput" type="password" autocomplete="off" spellcheck="false" placeholder="sk-ant-…" aria-label="Ключ Claude API">
-    <p class="key-msg" id="keyMsg" role="status"></p>
-    <div class="dialog-actions">
-      <button type="button" class="btn btn-ghost" id="keyRemove" hidden>Удалить ключ</button>
-      <button type="button" class="btn btn-primary" id="keySave">Сохранить ключ</button>
-    </div>
+    <h3>Бесплатный ИИ</h3>
+    <p class="hint">Кнопки «Сделать с ИИ» и «Изменить» работают на открытой модели Cloudflare Workers AI — бесплатно, но с дневным лимитом.</p>
+    <p class="key-now" id="freeLeft"></p>
+    <p class="hint">Claude умнее и читает фото — он бесплатно работает в <a href="https://claude.ai/artifact/6zHNsxgJEUEb1bb81rKcMC" target="_blank" rel="noopener">версии сайта на claude.ai</a> через твой аккаунт Claude.</p>
     <div class="acc-foot">
       <button type="button" class="link-btn" id="signOutBtn">Выйти</button>
       <button type="button" class="link-btn danger" id="deleteAccBtn">Удалить аккаунт и колоды из облака</button>
