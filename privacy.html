@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Конфиденциальность — Notably</title>
+<meta name="description" content="Какие данные хранит Notably, где и как их удалить." />
+<link rel="icon" href="favicon.svg" type="image/svg+xml" />
+<style>
+  :root{--bg:#EBEEF2;--paper:#fff;--ink:#1B2A4A;--muted:#667085;--line:#D6DCE5;--yellow:#F4D35E}
+  *{box-sizing:border-box}
+  body{margin:0;font-family:Geist,system-ui,-apple-system,"Segoe UI",sans-serif;background:var(--bg);color:var(--ink);line-height:1.6;font-size:16px}
+  main{max-width:760px;margin:0 auto;padding:32px 20px 64px}
+  .top{display:flex;align-items:center;gap:10px;text-decoration:none;color:var(--ink);font-weight:700;font-size:22px;margin-bottom:28px}
+  .top img{width:38px;height:33px}
+  article{background:var(--paper);border:1px solid var(--line);border-radius:16px;padding:28px 28px 20px}
+  h1{font-size:28px;line-height:1.2;margin:0 0 6px}
+  h1 mark{background:linear-gradient(transparent 55%,var(--yellow) 55%);color:inherit}
+  h2{font-size:18px;margin:28px 0 8px}
+  p,li{color:#2b3a5a}
+  ul{padding-left:20px}
+  .muted{color:var(--muted);font-size:14px}
+  a{color:var(--ink)}
+</style>
+</head>
+<body>
+<main>
+  <a class="top" href="./"><img src="logo-mark.svg" alt="" />Notably.</a>
+  <article>
+    <h1>Конфиденциальность <mark>коротко и честно</mark></h1>
+    <p class="muted">Обновлено 8 декабря 2026 года</p>
+
+    <p>Notably — бесплатный сайт, который делает из лекций карточки для запоминания. Рекламы нет, данные никому не продаются и не используются для слежки.</p>
+
+    <h2>Без входа</h2>
+    <p>Файлы лекций читаются прямо в твоём браузере и никуда не отправляются. Колоды хранятся только в этом браузере (localStorage) — на сервер они не попадают.</p>
+
+    <h2>Если войти через Google</h2>
+    <p>От Google сайт получает только то, что нужно для входа:</p>
+    <ul>
+      <li>идентификатор аккаунта Google, имя, адрес почты и аватарку.</li>
+    </ul>
+    <p>Доступа к почте, Диску, контактам и другим данным Google у сайта нет.</p>
+    <p>На сервере (Cloudflare, база данных D1) хранятся:</p>
+    <ul>
+      <li>данные аккаунта из списка выше;</li>
+      <li>твои колоды — чтобы они открывались на любом устройстве;</li>
+      <li>сессия входа — файл cookie на 30 дней;</li>
+      <li>счётчик запросов к бесплатному ИИ за день — чтобы соблюдать дневной лимит.</li>
+    </ul>
+
+    <h2>ИИ</h2>
+    <p>ИИ включается только кнопками «Сделать с ИИ» и «Изменить». Тогда текст лекции и твои пожелания отправляются в открытую модель на Cloudflare Workers AI. Сайт эти материалы у себя не сохраняет — сохраняется только готовая колода.</p>
+    <p>В версии сайта на claude.ai ИИ — это Claude через твой аккаунт Claude; там действует <a href="https://www.anthropic.com/legal/privacy" target="_blank" rel="noopener">политика конфиденциальности Anthropic</a>.</p>
+
+    <h2>Сторонние сервисы</h2>
+    <ul>
+      <li><b>Cloudflare</b> — хостинг сайта, база данных и бесплатный ИИ (Workers AI).</li>
+      <li><b>Google</b> — вход и шрифты (Google Fonts).</li>
+      <li><b>Quizlet</b> — если вставить ссылку на набор, сервер сайта сам скачивает этот публичный набор с Quizlet. Quizlet видит только запрос сервера, без твоих данных.</li>
+    </ul>
+
+    <h2>Как всё удалить</h2>
+    <p>Нажми на свой аккаунт в меню сайта → «Удалить аккаунт и колоды из облака». С сервера сразу удаляются аккаунт, колоды, сессии и счётчик запросов к ИИ. Колоды без входа удаляются вместе с данными сайта в настройках браузера.</p>
+    <p>Также можно отозвать доступ сайта в настройках аккаунта Google: «Безопасность» → «Сторонние приложения и сервисы».</p>
+
+    <h2>Связь</h2>
+    <p>Вопросы и просьбы — в <a href="https://github.com/daniillopatnev-cell/chatlearn/issues" target="_blank" rel="noopener">разделе Issues проекта на GitHub</a>.</p>
+  </article>
+</main>
+</body>
+</html>
