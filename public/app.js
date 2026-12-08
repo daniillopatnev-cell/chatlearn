@@ -806,3 +806,8 @@ try { if (!localStorage.getItem(KEY)) save(); } catch { /* storage unavailable *
 renderLists();
 checkStatus();
 connectCloud();
+
+// Installable app with offline start, on the public site only (not inside claude.ai, where the page runs in a frame).
+if ("serviceWorker" in navigator && window.top === window && !window.claude && (location.protocol === "https:" || location.hostname === "localhost")) {
+  addEventListener("load", () => navigator.serviceWorker.register("sw.js").catch(() => {}));
+}

@@ -24,6 +24,18 @@
 
 Сайт публикуется сам: при каждом пуше в `main`, который меняет `public/`, GitHub Actions копирует папку в ветку `gh-pages` (`.github/workflows/pages.yml`).
 
+## Cloudflare Workers (адрес `notably.<твой-поддомен>.workers.dev`)
+
+Сайт — это только файлы из `public/`, настройка лежит в `wrangler.jsonc`. Подключить один раз:
+
+1. [dash.cloudflare.com](https://dash.cloudflare.com) → **Workers & Pages** → **Create** → **Import a repository**.
+2. Выбери GitHub → репозиторий `chatlearn`. Имя проекта — `notably`.
+3. Build command оставь пустым, Deploy command — `npx wrangler deploy`. **Deploy**.
+
+После этого каждый пуш в `main` сам обновляет сайт. Без подключения репозитория можно выложить и вручную: `npx wrangler login`, затем `npx wrangler deploy`.
+
+Сайт устанавливается как приложение (кнопка «Установить» в Chrome/Edge, «На экран Домой» в Safari) и открывается без интернета.
+
 ## Версия с Claude (на claude.ai)
 
 Сайт опубликован на claude.ai: **https://claude.ai/artifact/6zHNsxgJEUEb1bb81rKcMC**
