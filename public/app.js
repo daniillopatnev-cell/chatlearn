@@ -253,9 +253,17 @@ async function generate(job, onProgress) {
       }
       if (!files.length && !job.text && !job.sets?.length) throw new Error("Бесплатный ИИ читает только текст, а здесь одни фото. Открой версию сайта на claude.ai — там Claude читает фото.");
     }
-    const { docs, images, notes } = await extractFiles(files, { maxImages: ai.maxImages });
-    if (job.text) docs.push({ name: "Вставленный текст", text: job.text });
+    const { docs: read, images, notes } = await extractFiles(files, { maxImages: ai.maxImages });
+    if (job.text) read.push({ name: "Вставленный текст", text: job.text });
     job.notes = [...unzipped.notes, ...notes, ...(job.setNotes || [])];
+    // exported sets (Quizlet «Экспортировать», Anki, CSV) are copied exactly, not given to the AI to rewrite
+    const L = await import("./local.js");
+    const docs = [];
+    for (const d of read) {
+      const cards = L.parseTabSet(d.text) || (/\.(csv|tsv)$/i.test(d.name) ? L.parseSet(d.text, d.name) : null);
+      if (cards) (job.sets ||= []).push({ title: d.name === "Вставленный текст" ? "Вставленный набор" : d.name.replace(/\.[^.]+$/, ""), cards });
+      else docs.push(d);
+    }
     // Quizlet cards are copied exactly; the AI works on the lectures
     if (job.sets?.length) return withSets(job, docs, images, onProgress);
     const input = `${material(docs)}\n\n${generateInstruction(job.options, job.prompt)}`;
@@ -299,7 +307,8 @@ async function withSets(job, docs, images, onProgress) {
   const deck = await askAi(input, images, onProgress);
   model = deck.model || model;
   summary = deck.summary || "";
-  if (deck.title && !job.sets.some((s) => s.title === title)) title = deck.title;
+  // a Quizlet set's own name wins; a pasted set has none, so the AI's title is used
+  if (deck.title && (job.sets.length > 1 || title === "Вставленный набор")) title = deck.title;
   const fresh = [];
   let added = 0;
   for (const c of deck.cards) {
@@ -512,10 +521,72 @@ function renderLists() {
     ? decks.map((d) => {
         const known = d.cards.filter((x) => x.known).length;
         const p = d.cards.length ? Math.round((known / d.cards.length) * 8) : 0;
-        return `<button class="deck" data-deck="${d.id}" aria-label="Учить: ${esc(d.title)}"><div class="stack"><div class="sheet"></div><div class="sheet"></div><div class="sheet top"><h3>${esc(d.title)}</h3><div><div class="meta mono"><span>${cardsWord(d.cards.length)}</span><span>${esc(d.src || "")}</span></div><div class="progress" title="Знаю ${known} из ${d.cards.length}">${Array.from({ length: 8 }, (_, i) => `<i class="${i < p ? "on" : ""}"></i>`).join("")}</div></div></div></div></button>`;
+        const sel = selected.has(d.id);
+        return `<div class="deck-wrap${sel ? " sel" : ""}"><button class="deck" data-deck="${d.id}" aria-label="${selecting ? `${sel ? "Снять выбор" : "Выбрать"}: ` : "Учить: "}${esc(d.title)}"${selecting ? ` aria-pressed="${sel}"` : ""}><div class="stack"><div class="sheet"></div><div class="sheet"></div><div class="sheet top"><h3>${esc(d.title)}</h3><div><div class="meta mono"><span>${cardsWord(d.cards.length)}</span><span>${esc(d.src || "")}</span></div><div class="progress" title="Знаю ${known} из ${d.cards.length}">${Array.from({ length: 8 }, (_, i) => `<i class="${i < p ? "on" : ""}"></i>`).join("")}</div></div></div></div></button><span class="sel-mark" aria-hidden="true"></span><button type="button" class="deck-del" data-del="${d.id}" title="Удалить колоду" aria-label="Удалить колоду «${esc(d.title)}»"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/></svg></button></div>`;
       }).join("")
     : `<div class="empty"><img src="logo-mark.svg" alt="" width="72"><h2>Пока нет колод</h2><p class="sub">Загрузи лекцию — ИИ сделает из неё карточки.</p><button class="btn btn-primary" data-go="import">Загрузить лекцию</button></div>`;
+  if (selecting && !decks.length) return setSelecting(false);
+  $("#selectBtn").hidden = selecting || !decks.length;
+  if (selecting) renderSelectBar();
 }
+
+/* ---------------- deleting decks ---------------- */
+let selecting = false;
+const selected = new Set();
+
+function deleteDecks(ids) {
+  const gone = [];
+  for (let i = decks.length - 1; i >= 0; i--) if (ids.includes(decks[i].id)) gone.unshift([i, decks.splice(i, 1)[0]]);
+  if (!gone.length) return;
+  if (!decks.some((d) => d.id === curId)) { setCur(decks[0]?.id || ""); resetStudy(); }
+  save();
+  renderLists();
+  toast(gone.length > 1 ? `Удалено колод: ${gone.length}` : `Колода «${gone[0][1].title}» удалена`, {
+    label: "Вернуть",
+    run: () => {
+      for (const [i, d] of gone) decks.splice(Math.min(i, decks.length), 0, d);
+      save();
+      renderLists();
+    },
+  });
+}
+
+function setSelecting(on) {
+  selecting = on;
+  selected.clear();
+  $("#view-library").classList.toggle("selecting", on);
+  $("#selectBtn").hidden = on || !decks.length;
+  $("#selectBar").hidden = !on;
+  renderLists();
+}
+function renderSelectBar() {
+  $("#selCount").textContent = selected.size ? `Выбрано: ${selected.size}` : "Нажимай на колоды, чтобы выбрать";
+  $("#delSelected").disabled = !selected.size;
+  $("#selAll").textContent = selected.size === decks.length && decks.length ? "Снять все" : "Выбрать все";
+}
+$("#selectBtn").onclick = () => setSelecting(true);
+$("#selCancel").onclick = () => setSelecting(false);
+$("#selAll").onclick = () => {
+  if (selected.size === decks.length) selected.clear();
+  else decks.forEach((d) => selected.add(d.id));
+  renderLists();
+};
+$("#delSelected").onclick = () => {
+  const ids = [...selected];
+  setSelecting(false);
+  deleteDecks(ids);
+};
+$("#decks").addEventListener("click", (e) => {
+  const del = e.target.closest("[data-del]");
+  if (del) { e.stopPropagation(); deleteDecks([del.dataset.del]); return; }
+  if (!selecting) return;
+  const d = e.target.closest("[data-deck]");
+  if (!d) return;
+  e.stopPropagation();
+  const id = d.dataset.deck;
+  selected.has(id) ? selected.delete(id) : selected.add(id);
+  renderLists();
+}, true);
 
 /* ---------------- import form ---------------- */
 let picked = [];
@@ -595,9 +666,8 @@ async function loadSets(job) {
     if (r.status === "fulfilled") job.sets.push(r.value);
     else errors.push(`${shortLink(job.links[i])}: ${r.reason.message.replace(/\.$/, "")}`);
   });
-  job.setNotes = errors.map((e) => `Quizlet ${e}`);
-  if (!job.sets.length && !job.files.length && !job.text) {
-    throw new Error(`Не получилось открыть ${job.links.length > 1 ? "наборы" : "набор"} Quizlet (${errors.join("; ")}). Можно перенести вручную: открой набор → «⋯» → «Экспортировать» → «Копировать текст» и вставь в «Или вставь текст».`);
+  if (errors.length) {
+    throw new Error(`Не открылся набор Quizlet — ${errors.join("; ")}. Колоду не делаю, чтобы она не вышла без него. Перенеси набор вручную — карточки скопируются точь-в-точь: в Quizlet открой набор → «⋯» → «Экспортировать» → «Копировать текст» (разделители оставь как есть: Tab и новая строка), вставь в «Или вставь текст» вместо ссылки и нажми кнопку ещё раз.`);
   }
 }
 const shortLink = (l) => l.replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, "").slice(0, 60);
@@ -685,8 +755,8 @@ async function localGenerate(job) {
   const lectureText = [];
   for (const t of texts) {
     const base = t.name.replace(/\.[^.]+$/, "");
-    const set = L.parseSet(t.text, t.name);
-    if (set) { cards.push(...set); title ||= base; continue; }
+    const set = L.parseTabSet(t.text) || L.parseSet(t.text, t.name);
+    if (set) { cards.push(...set.map((c) => ({ ...c, fromSet: true }))); title ||= base || "Вставленный набор"; continue; }
     const found = L.lectureToCards(t.text);
     // the lecture's main concepts, as fill-in-the-blank cards («___ идёт на мембранах тилакоидов»)
     const size = t.text.split(/\s+/).length;
@@ -1064,14 +1134,8 @@ $("#exportTsv").onclick = async () => {
 };
 $("#exportJson").onclick = () => { const d = cur(); download(fileName(d) + ".json", JSON.stringify(d, null, 2), "application/json"); };
 $("#deleteDeck").onclick = () => {
-  const d = cur();
-  const at = decks.indexOf(d);
-  decks.splice(at, 1);
-  save();
-  setCur(decks[0]?.id || "");
-  resetStudy();
+  deleteDecks([cur().id]);
   go("library");
-  toast("Колода удалена", { label: "Вернуть", run: () => { decks.splice(at, 0, d); save(); setCur(d.id); renderLists(); } });
 };
 
 /* AI refine */

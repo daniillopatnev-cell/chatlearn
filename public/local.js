@@ -65,6 +65,34 @@ function splitPair(line) {
  * Ready-made set (Quizlet/Anki export, CSV, list of "term — definition")?
  * Returns cards, or null when the text doesn't look like a set.
  */
+/**
+ * A Quizlet/Anki export with a Tab between term and definition, cards on separate lines,
+ * kept exactly as written: a line without a Tab continues the previous definition
+ * (Quizlet exports multi-line definitions that way). Null if the text is not such a set.
+ */
+export function parseTabSet(text) {
+  const lines = String(text).replace(/\r\n?/g, "\n").split("\n").filter((l) => !/^#\w+:/.test(l));
+  const first = lines.find((l) => l.trim());
+  if (!first || !first.includes("\t")) return null;
+  const cards = [];
+  let tabs = 0, manyTabs = 0;
+  for (const line of lines) {
+    const i = line.indexOf("\t");
+    if (i >= 0) {
+      tabs++;
+      if (line.indexOf("\t", i + 1) >= 0) manyTabs++;
+      cards.push({ term: line.slice(0, i).trim(), definition: line.slice(i + 1).trim() });
+    } else if (line.trim() && cards.length) {
+      const c = cards[cards.length - 1];
+      c.definition = c.definition ? `${c.definition}\n${line.trim()}` : line.trim();
+    }
+  }
+  // several Tabs a line: an Anki export with more fields, parseSet handles that
+  if (tabs < 2 || manyTabs > tabs * 0.3) return null;
+  const ok = cards.filter((c) => c.term && c.definition);
+  return ok.length >= 2 ? ok : null;
+}
+
 export function parseSet(text, fileName = "") {
   const ext = (/\.([a-z]+)$/i.exec(fileName)?.[1] || "").toLowerCase();
   if (ext === "csv") {

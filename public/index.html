@@ -113,7 +113,7 @@
             <p class="hint small">Карточки из наборов копируются точь-в-точь. Если добавить файлы лекций, ИИ сделает по ним карточки, которых нет в наборах, и допишет к карточкам Quizlet важное из лекции («Из лекции: …»). Можно вставить сразу несколько ссылок.</p>
             <ul class="ql-list" id="qlList"></ul>
             <button type="button" class="link-btn" id="qlAdd">+ Ещё ссылка</button>
-            <p class="hint small ql-help">Если Quizlet не пустит сайт к набору: открой набор → «⋯» → «Экспортировать» → «Копировать текст» и вставь его в «Или вставь текст».</p>
+            <p class="hint small ql-help">Если Quizlet не пустит сайт к набору: открой набор → «⋯» → «Экспортировать» → «Копировать текст» и вставь его в «Или вставь текст» — карточки тоже скопируются точь-в-точь.</p>
           </div>
           <div class="ai-grid">
             <div>
@@ -198,7 +198,16 @@
           <h1 id="h-lib">Мои колоды</h1>
           <p class="sub">Всё хранится в этом браузере. Нажми на колоду, чтобы учить.</p>
         </div>
-        <button class="btn btn-primary" data-go="import">+ Новая колода</button>
+        <div class="lib-actions">
+          <button class="btn btn-ghost" id="selectBtn" type="button">Выбрать</button>
+          <button class="btn btn-primary" data-go="import">+ Новая колода</button>
+        </div>
+      </div>
+      <div class="select-bar" id="selectBar" hidden>
+        <span id="selCount"></span>
+        <button class="btn btn-ghost" id="selAll" type="button">Выбрать все</button>
+        <button class="btn btn-danger" id="delSelected" type="button" disabled>Удалить</button>
+        <button class="btn btn-ghost" id="selCancel" type="button">Отмена</button>
       </div>
       <div class="decks" id="decks"></div>
     </section>
