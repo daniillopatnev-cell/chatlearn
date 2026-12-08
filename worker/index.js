@@ -2,6 +2,7 @@
 // Workers assets. This Worker answers /api/* only:
 //   - sign-in with Google (ID token from Google Identity Services) and sessions;
 //   - the signed-in user's decks, so they follow the account to every device;
+//   - Quizlet sets by link (worker/quizlet.js), for everyone, without sign-in;
 //   - free AI for signed-in users: an open model on Cloudflare Workers AI makes
 //     or reworks a deck, with a daily limit per person (the free Workers AI
 //     allowance is shared by the whole site).
@@ -13,6 +14,7 @@
 //   FREE_AI_PER_DAY  AI requests per person per day (default 5)
 //   FREE_AI_MODEL    optional: model to try first
 import { SYSTEM, JSON_FORMAT, DECK_SCHEMA, cleanDeck } from "../public/prompt.js";
+import { handleQuizlet } from "./quizlet.js";
 
 const SESSION_COOKIE = "nb_session";
 const SESSION_DAYS = 30;
@@ -52,6 +54,8 @@ const accountsOn = (env) => Boolean(env.DB && env.GOOGLE_CLIENT_ID);
 async function route(req, env, url) {
   const p = url.pathname;
   const m = req.method;
+
+  if (p === "/api/quizlet") return handleQuizlet(req, url, env);
 
   if (p === "/api/status" && m === "GET") {
     if (!accountsOn(env)) return json({ ai: false, accounts: false });

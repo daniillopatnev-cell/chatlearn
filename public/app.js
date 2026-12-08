@@ -251,11 +251,12 @@ async function generate(job, onProgress) {
         unzipped.notes.push(`фото пропущены (${pics.length}) — их читает только Claude на claude.ai`);
         files = files.filter((f) => !pics.includes(f));
       }
-      if (!files.length && !job.text) throw new Error("Бесплатный ИИ читает только текст, а здесь одни фото. Открой версию сайта на claude.ai — там Claude читает фото.");
+      if (!files.length && !job.text && !job.sets?.length) throw new Error("Бесплатный ИИ читает только текст, а здесь одни фото. Открой версию сайта на claude.ai — там Claude читает фото.");
     }
     const { docs, images, notes } = await extractFiles(files, { maxImages: ai.maxImages });
     if (job.text) docs.push({ name: "Вставленный текст", text: job.text });
-    job.notes = [...unzipped.notes, ...notes];
+    for (const set of job.sets || []) docs.push({ name: `Набор Quizlet «${set.title}» (термин ⇥ определение)`, text: setToTsv(set) });
+    job.notes = [...unzipped.notes, ...notes, ...(job.setNotes || [])];
     const material = docs.map((d) => `<document name="${d.name.replace(/"/g, "'")}">\n${d.text}\n</document>`).join("\n\n");
     const input = `${material}\n\n${generateInstruction(job.options, job.prompt)}`;
     if (ai.mode === "free") return askFree(input);
@@ -263,7 +264,7 @@ async function generate(job, onProgress) {
   }
   const fd = new FormData();
   unzipped.files.forEach((f) => fd.append("files", f, f.name));
-  fd.append("text", job.text);
+  fd.append("text", [job.text, ...(job.sets || []).map(setToTsv)].filter(Boolean).join("\n\n"));
   fd.append("prompt", job.prompt);
   fd.append("options", JSON.stringify(job.options));
   return (await api("api/generate", fd)).deck;
@@ -516,6 +517,100 @@ function addPreset(container, field) {
 addPreset($("#presets"), $("#prompt"));
 addPreset($("#refinePresets"), $("#refinePrompt"));
 
+/* ---------------- Quizlet sets by link ---------------- */
+// The site's server reads the set (worker/quizlet.js); the claude.ai copy asks the published site.
+const API_BASE = window.claude?.use ? "https://notably.folioatlas.workers.dev/" : "";
+const QL_MAX = 10;
+const QL_RE = /^(https?:\/\/)?([\w-]+\.)*quizlet\.com\/\S+/i;
+const setToTsv = (set) => set.cards.map((c) => `${c.term.replace(/\s+/g, " ")}\t${c.definition.replace(/\s+/g, " ")}`).join("\n");
+
+async function fetchQuizlet(link) {
+  let res;
+  try {
+    res = await fetch(`${API_BASE}api/quizlet?url=${encodeURIComponent(link)}`);
+  } catch {
+    throw new Error("сайт не смог связаться со своим сервером");
+  }
+  const data = await res.json().catch(() => null);
+  if (!res.ok || !data?.cards) throw new Error(data?.error || `ошибка ${res.status}`);
+  return data;
+}
+
+/** Downloads the job's Quizlet sets into job.sets; links that fail go to job.setNotes. */
+async function loadSets(job) {
+  job.sets = [];
+  job.setNotes = [];
+  if (!job.links?.length) return;
+  const results = await Promise.allSettled(job.links.map(fetchQuizlet));
+  const errors = [];
+  results.forEach((r, i) => {
+    if (r.status === "fulfilled") job.sets.push(r.value);
+    else errors.push(`${shortLink(job.links[i])}: ${r.reason.message.replace(/\.$/, "")}`);
+  });
+  job.setNotes = errors.map((e) => `Quizlet ${e}`);
+  if (!job.sets.length && !job.files.length && !job.text) {
+    throw new Error(`Не получилось открыть ${job.links.length > 1 ? "наборы" : "набор"} Quizlet (${errors.join("; ")}). Можно перенести вручную: открой набор → «⋯» → «Экспортировать» → «Копировать текст» и вставь в «Или вставь текст».`);
+  }
+}
+const shortLink = (l) => l.replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, "").slice(0, 60);
+
+function qlRow(value = "") {
+  const li = document.createElement("li");
+  li.innerHTML = `<label class="sr-only">Ссылка на набор Quizlet</label><input type="text" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://quizlet.com/ru/123456789/…" /><button type="button" aria-label="Убрать ссылку">×</button>`;
+  const input = $("input", li);
+  input.value = value;
+  input.oninput = () => li.classList.remove("bad");
+  // several links pasted at once → one row each
+  input.onpaste = (e) => {
+    const many = (e.clipboardData?.getData("text") || "").match(/(https?:\/\/)?([\w-]+\.)*quizlet\.com\/[^\s,;]+/gi);
+    if (!many || many.length < 2) return;
+    e.preventDefault();
+    input.value = many[0];
+    let after = li;
+    for (const l of many.slice(1)) {
+      if ($("#qlList").children.length >= QL_MAX) { toast(`Не больше ${QL_MAX} ссылок за раз`); break; }
+      const row = qlRow(l);
+      after.after(row);
+      after = row;
+    }
+  };
+  $("button", li).onclick = () => {
+    if ($("#qlList").children.length > 1) li.remove();
+    else input.value = "";
+  };
+  return li;
+}
+function resetLinks() {
+  $("#qlList").replaceChildren(qlRow());
+}
+$("#qlAdd").onclick = () => {
+  const empty = [...$$("#qlList input")].find((i) => !i.value.trim());
+  if (empty) return empty.focus();
+  if ($("#qlList").children.length >= QL_MAX) return toast(`Не больше ${QL_MAX} ссылок за раз`);
+  const row = qlRow();
+  $("#qlList").append(row);
+  $("input", row).focus();
+};
+resetLinks();
+
+/** The filled-in links, or null (and the bad rows marked) if one is not a Quizlet link. */
+function readLinks() {
+  const links = [];
+  let bad = false;
+  for (const li of $("#qlList").children) {
+    const v = $("input", li).value.trim();
+    if (!v) continue;
+    if (!QL_RE.test(v)) { li.classList.add("bad"); bad = true; continue; }
+    if (!links.includes(v)) links.push(v);
+  }
+  if (bad) {
+    toast("Это не ссылка на Quizlet — нужен адрес страницы набора, например quizlet.com/ru/123456789/…");
+    $("#aiBox").open = true;
+    return null;
+  }
+  return links;
+}
+
 /* ---------------- cards without AI (default) ---------------- */
 const IMG_RE = /\.(png|jpe?g|webp|gif)$/i;
 async function localGenerate(job) {
@@ -524,6 +619,8 @@ async function localGenerate(job) {
   const cards = [], texts = [];
   const { files, notes } = await expandZips(job.files);
   let title = "", summary = "";
+  notes.push(...(job.setNotes || []));
+  for (const set of job.sets || []) { cards.push(...set.cards); title ||= set.title; }
   for (const f of files) {
     if (IMG_RE.test(f.name) || f.type.startsWith("image/")) { notes.push(`${f.name}: фото может прочитать только ИИ`); continue; }
     if (/\.json$/i.test(f.name)) {
@@ -617,6 +714,7 @@ async function runJob(job) {
   job.written = 0;
   renderQueue();
   try {
+    await loadSets(job);
     const deck = job.mode === "ai" ? await generate(job, (n) => { job.written = n; }) : await localGenerate(job);
     const d = deckFromAi(deck, {
       src: job.name,
@@ -644,17 +742,21 @@ $("#genForm").onsubmit = (e) => {
   e.preventDefault();
   const mode = e.submitter?.value === "ai" ? "ai" : "local";
   const text = $("#pasteText").value.trim();
-  if (!picked.length && !text) {
-    toast("Добавь файл лекции или вставь текст");
+  const links = readLinks();
+  if (!links) return;
+  if (!picked.length && !text && !links.length) {
+    toast("Добавь файл лекции, вставь текст или ссылку на Quizlet");
     return;
   }
   if (mode === "ai" && !needAi()) return;
-  const name = picked.length ? picked.map((f) => f.name).join(", ") : "Вставленный текст";
+  const qlName = links.length ? (links.length > 1 ? `Quizlet ×${links.length}` : `Quizlet: ${shortLink(links[0])}`) : "";
+  const name = [picked.map((f) => f.name).join(", "), qlName].filter(Boolean).join(" + ") || "Вставленный текст";
   const job = {
     id: uid(),
     name,
-    type: picked.length === 1 ? extOf(picked[0].name) : picked.length ? `${picked.length}×` : "TXT",
+    type: picked.length + links.length > 1 ? `${picked.length + links.length}×` : picked.length ? extOf(picked[0].name) : links.length ? "QZL" : "TXT",
     files: [...picked],
+    links,
     text,
     mode,
     prompt: mode === "ai" ? $("#prompt").value.trim() : "",
@@ -664,6 +766,7 @@ $("#genForm").onsubmit = (e) => {
   picked = [];
   renderPicked();
   $("#pasteText").value = "";
+  resetLinks();
   runJob(job);
   $("#queuePanel").scrollIntoView({ behavior: "smooth", block: "nearest" });
 };

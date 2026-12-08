@@ -315,3 +315,14 @@ dialog input{margin-top:14px}
 .link-btn.danger:hover{color:#B42318}
 #loginDialog .g-btn{margin-top:16px;display:flex;justify-content:center}
 #loginDialog .hint a{color:var(--ink);text-decoration:underline}
+
+/* Quizlet links in the AI box */
+.ql-box{margin-top:14px;padding:14px 16px;border:1px dashed var(--line);border-radius:12px}
+.ql-box h3{font-size:15px;margin:0 0 4px}
+.ql-list{list-style:none;display:flex;flex-direction:column;gap:8px;margin:10px 0 6px;padding:0}
+.ql-list li{display:flex;align-items:center;gap:8px}
+.ql-list input{flex:1;min-width:0}
+.ql-list button{width:30px;height:30px;flex:none;border-radius:8px;color:var(--muted);font-size:18px;line-height:1}
+.ql-list button:hover{background:var(--bg);color:var(--ink)}
+.ql-list li.bad input{border-color:#d9534f}
+.ql-help{margin-top:8px}
