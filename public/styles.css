@@ -314,3 +314,4 @@ dialog input{margin-top:14px}
 .link-btn:hover{color:var(--ink)}
 .link-btn.danger:hover{color:#B42318}
 #loginDialog .g-btn{margin-top:16px;display:flex;justify-content:center}
+#loginDialog .hint a{color:var(--ink);text-decoration:underline}
