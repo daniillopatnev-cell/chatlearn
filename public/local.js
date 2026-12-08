@@ -95,7 +95,14 @@ export function parseSet(text, fileName = "") {
   const ok = pairs.filter((p) => p && clean(p[0]) && clean(p[1]));
   // A set, not a lecture: most lines are pairs.
   if (ok.length < 2 || ok.length / lines.length < 0.6) return null;
-  return ok.map(([t, d]) => ({ term: niceTerm(t), definition: clean(d) })).filter((c) => c.term && c.definition);
+  return ok.map(([t, d]) => ({ term: niceTerm(t), definition: setDef(d) })).filter((c) => c.term && c.definition);
+}
+
+/** A pasted "X — это Y" line keeps its text, without the leading "это". */
+function setDef(d) {
+  d = clean(d);
+  const bare = d.replace(/^(?:это|це)\s+/i, "");
+  return bare === d || !bare ? d : bare[0].toLocaleUpperCase() + bare.slice(1);
 }
 
 /** A deck exported from Notably (JSON). */

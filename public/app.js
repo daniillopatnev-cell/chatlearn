@@ -392,7 +392,7 @@ async function localGenerate(job) {
   for (const t of texts) {
     const base = t.name.replace(/\.[^.]+$/, "");
     const set = L.parseSet(t.text, t.name);
-    if (set) { cards.push(...set); title ||= base || "Импорт " + new Date().toLocaleDateString("ru-RU"); continue; }
+    if (set) { cards.push(...set); title ||= base; continue; }
     const found = L.lectureToCards(t.text);
     if (!found.length) notes.push(`${t.name || "Текст"}: определений не нашлось`);
     cards.push(...found);

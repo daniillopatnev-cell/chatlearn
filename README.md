@@ -18,7 +18,13 @@
 - **Править вручную**, экспорт в Quizlet/Anki (TSV) и JSON.
 - Колоды хранятся в браузере пользователя (localStorage), регистрация не нужна.
 
-## Открыть в браузере (без сервера и ключа)
+## Открытый сайт
+
+**https://daniillopatnev-cell.github.io/chatlearn/** — открыт всем, без входа и регистрации. Карточки без ИИ, импорт Quizlet/Anki, тест и «Написание» работают полностью; колоды хранятся в браузере. Кнопки с Claude здесь не работают — для них есть версия на claude.ai ниже.
+
+Сайт публикуется сам: при каждом пуше в `main`, который меняет `public/`, GitHub Actions копирует папку в ветку `gh-pages` (`.github/workflows/pages.yml`).
+
+## Версия с Claude (на claude.ai)
 
 Сайт опубликован на claude.ai: **https://claude.ai/artifact/6zHNsxgJEUEb1bb81rKcMC**
 

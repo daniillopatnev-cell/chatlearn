@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://daniillopatnev-cell.github.io/chatlearn/sitemap.xml
