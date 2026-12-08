@@ -11,6 +11,10 @@
     // OAuth client ID (Google Cloud → Clients → Web application); public by design.
     "GOOGLE_CLIENT_ID": "232831452292-6oqmfmhgtnlse1dpau13jas545bpkial.apps.googleusercontent.com"
   },
+  // Accounts, sessions and decks (tables are created by the Worker on first use).
+  "d1_databases": [
+    { "binding": "DB", "database_name": "notably", "database_id": "24feca7e-e760-4e07-ac63-a4fcedb3fa61" }
+  ],
   "assets": {
     "directory": "./public"
   }
