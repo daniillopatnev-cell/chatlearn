@@ -183,6 +183,7 @@ textarea:focus,input:focus,select:focus{background:var(--paper)}
 .face.back .content{font-size:clamp(15px,2.2vw,19px);font-weight:500;letter-spacing:0}
 .face .example{font-size:14px;color:var(--muted);margin-top:10px;font-weight:400;font-style:italic}
 .face .example:empty{display:none}
+#term,#def,.face .example{white-space:pre-line}
 .face .foot{font-size:12px;color:var(--muted);text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .controls{display:flex;justify-content:center;align-items:center;gap:12px;flex-wrap:wrap}
 .round{width:44px;height:44px;border-radius:50%;background:var(--paper);border:1px solid var(--line);display:flex;align-items:center;justify-content:center}
