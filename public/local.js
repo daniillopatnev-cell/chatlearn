@@ -228,7 +228,7 @@ export function lectureToCards(text) {
     if (p && termOk(niceTerm(p[0])) && clean(p[1]).length >= 2 && clean(p[1]).length <= 600) found.push({ term: niceTerm(p[0]), definition: niceDef(p[1]) });
   }
   // 2) definition sentences
-  for (const s of sentences(text)) {
+  for (const s of sentences(joinLines(text))) {
     if (s.length > 500) continue;
     const body = s.replace(BULLET, "").replace(/[.!?…]+$/, "");
     for (const [re, ti, di, inst] of PATTERNS) {
@@ -252,6 +252,147 @@ export function lectureToCards(text) {
     seen.add(k);
     return true;
   });
+}
+
+/* ---------- main ideas of a lecture with no definitions ---------- */
+
+// PDF text breaks lines mid-sentence and mid-word; glue them back.
+export function joinLines(text) {
+  return text
+    .replace(/(\p{L})[-­]\n(\p{Ll})/gu, "$1$2")
+    .replace(/([^\n.!?…:;])\n(?=\p{Ll})/gu, "$1 ");
+}
+
+const STOP_WORDS = new Set(`
+этот этого этой этом этих эти этим также тоже может могут можно нужно между более менее очень только когда если чтобы потому поэтому
+который которая которое которые которых которым которой которую котором является являются будет были было была быть есть свой своей
+своих свою свои своего всех весь вся всего всей всем другие другой других другая после перед через около однако даже уже ещё еще здесь
+там тогда теперь сейчас всегда иногда часто именно лишь почти самый самые самая самое такой такие такая такое таких каждый каждая
+время разные разных один одна одно одной двух трех трёх при для без под над про как так что это где куда того тем чем него неё нее
+них ним ими себя себе всё все она они оно его если лекция лекции глава раздел тема например пример вывод итак кроме вместе также
+також який яка яке які яких якому цього цей ця цих може можуть можна між більш менш дуже тільки лише коли якщо щоб тому через після
+перед однак навіть вже ще тут там тоді зараз завжди саме свій своїх свою всіх весь вся всього інші інший інших одне була було були бути
+tento táto toto tieto tohto tejto také taký takže ktorý ktorá ktoré ktorí ktorých ktorým môže môžu možno medzi viac menej veľmi iba
+keď preto pretože potom pred však dokonca ešte teraz vždy často práve svoj svoje všetky všetkých celý jeden jedna jedno bola bolo boli
+byť alebo tiež teda ako pre pri prednáška kapitola príklad
+this that these those with which while where when what from have has had were will would could should their there they them then
+than also into about only other such some more most many much very each both been being does doing over under after before between
+because through during without within upon among however therefore thus here your lecture chapter example
+`.split(/\s+/).filter(Boolean));
+
+const ENDINGS_CYR = /(ями|ами|ого|его|ому|ему|ыми|ими|ией|ии|ие|ия|ий|ый|ой|ей|ая|яя|ое|ее|ые|ую|юю|ом|ем|ах|ях|ам|ям|ов|ев|ию|ью|ье|ья|ів|ою|ею|а|я|ы|и|і|у|ю|е|о|ь|й|є|ї)$/;
+const ENDINGS_LAT = /(ami|ách|ého|ému|ých|ými|ým|ies|ing|es|ov|om|ou|ej|ia|ie|iu|ed|s|í|a|e|i|o|u|y|ú|é|á|ý)$/;
+const ADJ = /(ый|ий|ой|ая|яя|ые|ого|ому|ыми|ых|ую|юю|ий|ій|іє|ого|ých|ými|ého|ému|ný|ná|né|ive|ous|ful|ical|al)$/;
+const VERB = /(ться|тся|ешь|ете|ают|яют|ует|уют|ить|ать|ять|еть|уть|ался|алась|ались|ють|ати|ити|ovať|ovať|uje|ujú|ia|ať|iť)$/;
+
+function stem(w) {
+  const lw = w.toLocaleLowerCase().replace(/ё/g, "е");
+  const re = /\p{Script=Cyrillic}/u.test(lw) ? ENDINGS_CYR : ENDINGS_LAT;
+  const m = re.exec(lw);
+  return m && lw.length - m[0].length >= 3 ? lw.slice(0, -m[0].length) : lw;
+}
+const isAbbr = (w) => w.length >= 2 && w.length <= 6 && w === w.toLocaleUpperCase() && w !== w.toLocaleLowerCase();
+const content = (w, min = 4) => isAbbr(w) || (w.length >= min && !STOP_WORDS.has(w.toLocaleLowerCase()));
+
+/**
+ * The lecture's main ideas when it has no "X — это Y" definitions: the concepts it
+ * keeps coming back to, each with the sentence that says the most about it. The
+ * concept is blanked out on the back («___ поглощает красный свет»).
+ * @returns {{term: string, definition: string}[]}
+ */
+export function keyCards(text, { max = 20, skip = [] } = {}) {
+  const lines = joinLines(text).split(/\n/).map((l) => l.trim()).filter((l) => l && !/^---.*---$/.test(l) && !/^\[.*\]$/.test(l));
+  const isHeading = (l) => l.length <= 80 && words(l) <= 9 && !/[.!?…:;]$/.test(l);
+  const heads = lines.filter(isHeading);
+  const sents = lines.filter((l) => !isHeading(l)).flatMap((p) => p.split(/(?<=[.!?…])\s+(?=[\p{Lu}«"„(\d])/u)).map((s) => s.replace(BULLET, "").trim()).filter((s) => words(s) >= 4);
+  if (sents.length < 3) return [];
+
+  const toks = (s) => [...s.matchAll(/[\p{L}][\p{L}\p{M}'’-]*/gu)].map((m) => ({ w: m[0], i: m.index, s: stem(m[0]) }));
+  const stats = new Map(); // key -> {n: sentences it is in, forms: Map(form -> count), bi: bool}
+  const add = (key, form, seen, bi) => {
+    if (seen.has(key)) return;
+    seen.add(key);
+    const st = stats.get(key) || { n: 0, forms: new Map(), bi };
+    st.n++;
+    st.forms.set(form, (st.forms.get(form) || 0) + 1);
+    stats.set(key, st);
+  };
+  const sentToks = sents.map((s) => {
+    const t = toks(s), seen = new Set();
+    t.forEach((x, k) => {
+      if (!content(x.w)) return;
+      add(x.s, x.w, seen, false);
+      const y = t[k + 1];
+      if (y && content(y.w, 3) && s.slice(x.i + x.w.length, y.i).trim() === "") add(`${x.s} ${y.s}`, `${x.w} ${y.w}`, seen, true);
+    });
+    return t;
+  });
+  const headStems = new Set(heads.flatMap((h) => toks(h).map((x) => x.s)));
+  const skipStems = new Set(skip.map((t) => toks(t).map((x) => x.s).join(" ")));
+
+  const formOf = (st) => {
+    const forms = [...st.forms.entries()];
+    // the shortest common spelling is usually the dictionary form; keep capitals only for names
+    forms.sort((a, b) => b[1] - a[1] || a[0].length - b[0].length);
+    const best = forms.reduce((a, b) => (b[0].length < a[0].length && b[1] >= a[1] / 2 ? b : a));
+    const always = forms.every(([f]) => /^\p{Lu}/u.test(f));
+    let w = always || isAbbr(best[0]) ? best[0] : best[0].toLocaleLowerCase();
+    // «хлоропласта», «хлоропластах» and no feminine endings: a masculine noun, name it «хлоропласт»
+    const ends = forms.map(([f]) => f.toLocaleLowerCase());
+    const head = w.slice(0, -1);
+    if (!w.includes(" ") && /[бвдзлмнпрстф]а$/.test(w) && ends.every((f) => f.startsWith(head) && /^(а|у|ом|е|ах|ам|ами|ов)$/.test(f.slice(head.length))) && ends.some((f) => /(ах|ом|ов|ам|ами)$/.test(f))) w = head;
+    return w;
+  };
+  const adjectival = (st) => {
+    let adj = 0, all = 0;
+    for (const [f, c] of st.forms) { all += c; if (ADJ.test(f.toLocaleLowerCase()) || VERB.test(f.toLocaleLowerCase())) adj += c; }
+    return adj / all > 0.5;
+  };
+
+  let cands = [...stats.entries()]
+    .filter(([k, st]) => st.n >= 2 && !skipStems.has(k) && (st.bi || !adjectival(st)))
+    .map(([k, st]) => ({ k, st, score: st.n * (st.bi ? 1.6 : 1) * (k.split(" ").some((p) => headStems.has(p)) ? 1.5 : 1) }));
+  // a two-word concept replaces its words when it covers most of their uses
+  for (const c of cands.filter((c) => c.st.bi)) {
+    for (const part of c.k.split(" ")) {
+      const u = cands.find((x) => x.k === part);
+      if (u && c.st.n >= u.st.n * 0.6) u.score = 0;
+    }
+  }
+  cands = cands.filter((c) => c.score > 0).sort((a, b) => b.score - a.score);
+
+  const used = new Set();
+  const cards = [];
+  const cue = /\s[—–]\s|это|называ|является|означа|представля|понима|це |назива|є |\sje\s|\ssú\s|nazýva|znamená|\sis\s|\sare\s|refers|means|:/i;
+  for (const c of cands) {
+    if (cards.length >= max) break;
+    const parts = c.k.split(" ");
+    let best = null;
+    sents.forEach((s, si) => {
+      if (used.has(si) || s.length > 320) return;
+      const t = sentToks[si];
+      const at = t.findIndex((x, j) => parts.every((p, q) => t[j + q]?.s === p));
+      if (at < 0) return;
+      const pos = t[at].i / s.length;
+      const score = (s.length >= 40 ? 2 : 0) + (cue.test(s) ? 2 : 0) + (1 - pos) * 2 - (s.length > 220 ? 1 : 0);
+      if (!best || score > best.score) best = { si, score };
+    });
+    if (!best) continue;
+    used.add(best.si);
+    const s = sents[best.si], t = sentToks[best.si];
+    // blank out every mention of the concept
+    let out = "", last = 0;
+    for (let j = 0; j < t.length; j++) {
+      if (!parts.every((p, q) => t[j + q]?.s === p)) continue;
+      const end = t[j + parts.length - 1].i + t[j + parts.length - 1].w.length;
+      out += s.slice(last, t[j].i) + "___";
+      last = end;
+      j += parts.length - 1;
+    }
+    out += s.slice(last);
+    cards.push({ term: niceTerm(formOf(c.st)), definition: niceDef(out) });
+  }
+  return cards;
 }
 
 /** First meaningful line, for a deck title. */

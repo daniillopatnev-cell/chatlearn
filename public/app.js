@@ -220,17 +220,19 @@ async function askClaude(input, images, onProgress) {
 }
 
 async function generate(job, onProgress) {
+  const { extractFiles, expandZips } = await import("./extract.js");
+  const unzipped = await expandZips(job.files);
+  job.notes = unzipped.notes;
   if (ai.mode === "claude") {
-    const { extractFiles } = await import("./extract.js");
     const { generateInstruction } = await import("./prompt.js");
-    const { docs, images, notes } = await extractFiles(job.files, { maxImages: ai.maxImages });
+    const { docs, images, notes } = await extractFiles(unzipped.files, { maxImages: ai.maxImages });
     if (job.text) docs.push({ name: "Вставленный текст", text: job.text });
-    job.notes = notes;
+    job.notes = [...unzipped.notes, ...notes];
     const material = docs.map((d) => `<document name="${d.name.replace(/"/g, "'")}">\n${d.text}\n</document>`).join("\n\n");
     return { ...(await askClaude(`${material}\n\n${generateInstruction(job.options, job.prompt)}`, images, onProgress)), model: "claude.ai" };
   }
   const fd = new FormData();
-  job.files.forEach((f) => fd.append("files", f, f.name));
+  unzipped.files.forEach((f) => fd.append("files", f, f.name));
   fd.append("text", job.text);
   fd.append("prompt", job.prompt);
   fd.append("options", JSON.stringify(job.options));
@@ -373,10 +375,11 @@ addPreset($("#refinePresets"), $("#refinePrompt"));
 const IMG_RE = /\.(png|jpe?g|webp|gif)$/i;
 async function localGenerate(job) {
   const L = await import("./local.js");
-  const { extractFiles } = await import("./extract.js");
-  const cards = [], notes = [], texts = [];
+  const { extractFiles, expandZips } = await import("./extract.js");
+  const cards = [], texts = [];
+  const { files, notes } = await expandZips(job.files);
   let title = "", summary = "";
-  for (const f of job.files) {
+  for (const f of files) {
     if (IMG_RE.test(f.name) || f.type.startsWith("image/")) { notes.push(`${f.name}: фото может прочитать только ИИ`); continue; }
     if (/\.json$/i.test(f.name)) {
       const d = L.parseNotablyJson(await f.text());

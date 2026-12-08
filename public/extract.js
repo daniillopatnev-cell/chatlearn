@@ -108,6 +108,63 @@ async function readPptx(file) {
   return parts.join("\n\n");
 }
 
+const MIME = { pdf: "application/pdf", png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp", gif: "image/gif", txt: "text/plain", md: "text/plain", csv: "text/csv", tsv: "text/tab-separated-values", json: "application/json" };
+const ZIP_MAX_FILES = 60;
+const ZIP_MAX_BYTES = 150 * 1024 * 1024;
+
+// Names in a zip made by Windows Explorer are in the OEM code page (cp866 for Cyrillic), not UTF-8.
+function zipName(bytes) {
+  try { return new TextDecoder("utf-8", { fatal: true }).decode(bytes); } catch { return new TextDecoder("ibm866").decode(bytes); }
+}
+
+/**
+ * Replaces every .zip in the list with the files inside it (folders and nested zips too).
+ * @param {File[]} files
+ * @returns {Promise<{files: File[], notes: string[]}>}
+ */
+export async function expandZips(files) {
+  const out = [], notes = [];
+  let bytes = 0;
+  async function walk(list, depth) {
+    for (const f of list) {
+      const e = ext(f.name);
+      if (e === "apkg" || e === "colpkg") {
+        throw new ExtractError(`${f.name}: колоду Anki открой в Anki и сохрани через «Экспорт → Notes in Plain Text (.txt)» — такой файл сайт прочитает`);
+      }
+      if (e !== "zip" && f.type !== "application/zip" && f.type !== "application/x-zip-compressed") { out.push(f); continue; }
+      if (depth > 2) { notes.push(`${f.name}: слишком глубоко вложенный архив пропущен`); continue; }
+      await loadScript("vendor/jszip.min.js");
+      let zip;
+      try {
+        zip = await window.JSZip.loadAsync(await f.arrayBuffer(), { decodeFileName: zipName });
+      } catch {
+        throw new ExtractError(`${f.name}: архив не открывается — он повреждён или защищён паролем`);
+      }
+      const entries = Object.values(zip.files)
+        .filter((z) => !z.dir && !/(^|\/)(__MACOSX|\.)/.test(z.name) && !/(^|\/)(Thumbs\.db|desktop\.ini)$/i.test(z.name))
+        .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+      const inner = [];
+      let skipped = 0;
+      for (const z of entries) {
+        const name = z.name.split("/").pop();
+        const ze = ext(name);
+        const known = ze === "zip" || ze === "pdf" || ze === "docx" || ze === "pptx" || IMAGE_EXT.has(ze) || TEXT_EXT.has(ze);
+        if (!known) { skipped++; continue; }
+        if (out.length + inner.length >= ZIP_MAX_FILES) { notes.push(`${f.name}: взяты первые ${ZIP_MAX_FILES} файлов`); break; }
+        const blob = await z.async("blob");
+        bytes += blob.size;
+        if (bytes > ZIP_MAX_BYTES) throw new ExtractError(`${f.name}: в архиве больше ${ZIP_MAX_BYTES >> 20} МБ — раздели его на части`);
+        inner.push(new File([blob], name, { type: MIME[ze] || "" }));
+      }
+      if (skipped) notes.push(`${f.name}: пропущено файлов неподходящего формата — ${skipped}`);
+      if (!inner.length) throw new ExtractError(`${f.name}: в архиве нет файлов, которые сайт умеет читать (PDF, DOCX, PPTX, TXT, CSV, фото)`);
+      await walk(inner, depth + 1);
+    }
+  }
+  await walk(files, 0);
+  return { files: out, notes };
+}
+
 /**
  * @param {File[]} files
  * @param {{maxImages: number}} opts  how many images Claude may receive (0 = none)
