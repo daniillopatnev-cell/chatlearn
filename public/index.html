@@ -39,6 +39,16 @@
       <div class="side-label mono">Колоды</div>
       <div class="deck-list" id="sideDecks"></div>
     </div>
+    <div class="account-box" id="accountBox" hidden>
+      <div class="signed-out">
+        <p>Войди — колоды будут в аккаунте на всех устройствах, и можно подключить свой Claude.</p>
+        <div class="g-btn" data-gbtn></div>
+      </div>
+      <button type="button" class="signed-in" id="accountBtn" hidden>
+        <img id="accountPic" alt="" width="32" height="32" referrerpolicy="no-referrer" />
+        <span><strong id="accountName"></strong><span id="accountKey" class="mono"></span></span>
+      </button>
+    </div>
     <div class="ai-status" id="aiStatus">
       <span class="dot"></span>
       <div><strong>Claude — по желанию</strong><span id="aiStatusText">Проверяю подключение…</span><span id="syncNote" class="sync-note" hidden></span></div>
@@ -295,6 +305,36 @@
     <p class="hint">Владелец сайта включил защиту, чтобы ИИ не тратил лимиты на посторонних. Введи код, который тебе дали.</p>
     <input id="codeInput" autocomplete="off" placeholder="Код" required>
     <div class="dialog-actions"><button class="btn btn-ghost" value="cancel" formnovalidate>Отмена</button><button class="btn btn-primary" value="ok">Сохранить</button></div>
+  </form>
+</dialog>
+
+<dialog id="loginDialog" aria-labelledby="loginTitle">
+  <form method="dialog">
+    <h2 id="loginTitle">Войди, чтобы подключить Claude</h2>
+    <p class="hint">Claude работает через твой собственный ключ API — он хранится в твоём аккаунте. Вход через Google, без пароля.</p>
+    <div class="g-btn" data-gbtn></div>
+    <div class="dialog-actions"><button class="btn btn-ghost" value="cancel">Закрыть</button></div>
+  </form>
+</dialog>
+
+<dialog id="accountDialog" aria-labelledby="accTitle">
+  <form method="dialog" id="accountForm">
+    <h2 id="accTitle">Аккаунт</h2>
+    <p class="hint" id="accWho"></p>
+    <h3>Твой ключ Claude</h3>
+    <p class="hint">Нужен для кнопок «Сделать с ИИ» и «Изменить». Возьми его в <a href="https://console.anthropic.com/settings/keys" target="_blank" rel="noopener">Claude Console → API Keys</a>. Запросы оплачиваешь ты по тарифам Anthropic (подписка claude.ai сюда не подходит). Ключ хранится на сервере зашифрованным и в браузер обратно не отдаётся.</p>
+    <p class="key-now" id="keyNow" hidden>Сейчас подключён: <span class="mono" id="keyHint"></span></p>
+    <input id="keyInput" type="password" autocomplete="off" spellcheck="false" placeholder="sk-ant-…" aria-label="Ключ Claude API">
+    <p class="key-msg" id="keyMsg" role="status"></p>
+    <div class="dialog-actions">
+      <button type="button" class="btn btn-ghost" id="keyRemove" hidden>Удалить ключ</button>
+      <button type="button" class="btn btn-primary" id="keySave">Сохранить ключ</button>
+    </div>
+    <div class="acc-foot">
+      <button type="button" class="link-btn" id="signOutBtn">Выйти</button>
+      <button type="button" class="link-btn danger" id="deleteAccBtn">Удалить аккаунт и колоды из облака</button>
+      <button class="btn btn-ghost" value="close">Готово</button>
+    </div>
   </form>
 </dialog>
 

@@ -1,8 +1,9 @@
-// Cloudflare Workers: the site is the static files in public/ (no server code).
-// Deploy: connect this repository in the Cloudflare dashboard (Workers Builds),
-// or run `npx wrangler deploy` after `npx wrangler login`.
+// Cloudflare Workers: the site is the static files in public/; worker/index.js
+// answers /api/* (Google sign-in, decks in the account, the user's own Claude key).
+// Deploys on every push to main (Workers Builds) or with `npx wrangler deploy`.
 {
   "name": "notably",
+  "main": "worker/index.js",
   "compatibility_date": "2026-12-01",
   "workers_dev": true,
   "preview_urls": true,

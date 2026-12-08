@@ -63,7 +63,11 @@ async function connectCloud() {
   const [db, user] = await Promise.all([claude.use("db"), claude.use("user")]);
   const id = db && user ? await user.id() : null;
   if (!id) return;
-  const col = db.doc(`data/users/${id}/profile`).collection("decks");
+  await attachCloud(db.doc(`data/users/${id}/profile`).collection("decks"), "Колоды сохраняются в твоём аккаунте Claude — открываются на любом устройстве");
+}
+
+/** Merge the decks stored in `col` with the local ones and keep them in sync from now on. */
+async function attachCloud(col, note) {
   let snap;
   try {
     snap = await Promise.race([col.get(), new Promise((_, r) => setTimeout(() => r({ code: "timeout" }), 10000))]);
@@ -87,8 +91,21 @@ async function connectCloud() {
   if (!decks.some((d) => d.id === curId)) setCur(decks[0]?.id || "");
   renderLists();
   if ($("#view-study").classList.contains("show")) { resetStudy(); openDeck(); }
-  setSyncNote("Колоды сохраняются в твоём аккаунте Claude — открываются на любом устройстве");
+  setSyncNote(note);
   scheduleSync();
+}
+
+/** After sign-out: forget the account's decks on this device, keep ones never uploaded. */
+function detachCloud() {
+  clearTimeout(syncTimer);
+  cloud = null;
+  decks = decks.filter((d) => !synced.has(d.id) && !knownSynced().has(d.id));
+  synced.clear();
+  try { localStorage.removeItem(SYNCED_KEY); localStorage.setItem(KEY, JSON.stringify(decks)); } catch { /* ignore */ }
+  if (!decks.some((d) => d.id === curId)) setCur(decks[0]?.id || "");
+  const n = $("#syncNote"); if (n) n.hidden = true;
+  renderLists();
+  if ($("#view-study").classList.contains("show")) { resetStudy(); openDeck(); }
 }
 
 function scheduleSync() {
@@ -176,6 +193,7 @@ async function detectAi() {
   }
   try {
     status = await (await fetch("api/status")).json();
+    if (status.accounts) return setupAccounts();
     ai.mode = status.ai ? "server" : null;
     showAiStatus(status.ai, status.ai ? "Подключён. Используется только по кнопкам «Сделать с ИИ» и «Изменить»." : "Не подключён — сайт работает без ИИ. Для Claude нужен ключ API на сервере.");
   } catch {
@@ -223,13 +241,15 @@ async function generate(job, onProgress) {
   const { extractFiles, expandZips } = await import("./extract.js");
   const unzipped = await expandZips(job.files);
   job.notes = unzipped.notes;
-  if (ai.mode === "claude") {
+  if (ai.mode === "claude" || ai.mode === "account") {
     const { generateInstruction } = await import("./prompt.js");
     const { docs, images, notes } = await extractFiles(unzipped.files, { maxImages: ai.maxImages });
     if (job.text) docs.push({ name: "Вставленный текст", text: job.text });
     job.notes = [...unzipped.notes, ...notes];
     const material = docs.map((d) => `<document name="${d.name.replace(/"/g, "'")}">\n${d.text}\n</document>`).join("\n\n");
-    return { ...(await askClaude(`${material}\n\n${generateInstruction(job.options, job.prompt)}`, images, onProgress)), model: "claude.ai" };
+    const input = `${material}\n\n${generateInstruction(job.options, job.prompt)}`;
+    if (ai.mode === "account") return askViaAccount(input, images, onProgress);
+    return { ...(await askClaude(input, images, onProgress)), model: "claude.ai" };
   }
   const fd = new FormData();
   unzipped.files.forEach((f) => fd.append("files", f, f.name));
@@ -243,6 +263,10 @@ async function refine(deck, prompt, onProgress) {
   if (ai.mode === "claude") {
     const { refineInstruction } = await import("./prompt.js");
     return askClaude(refineInstruction(deck, prompt), [], onProgress);
+  }
+  if (ai.mode === "account") {
+    const { refineInstruction } = await import("./prompt.js");
+    return askViaAccount(refineInstruction(deck, prompt), [], onProgress);
   }
   return (await api("api/refine", { deck, prompt })).deck;
 }
@@ -289,6 +313,142 @@ function deckFromAi(ai, extra) {
     ...extra,
   };
 }
+
+/* ---------------- accounts (public site): Google sign-in, decks in the account, own Claude key ---------------- */
+let me = null; // signed-in user: {name, email, picture, hasKey, keyHint}
+let acc = null; // ./account.js, loaded only where accounts are on
+
+/** True if Claude can be called now; otherwise explains what is missing (and opens the right window). */
+function needAi() {
+  if (ai.mode) return true;
+  if (!ai.checked) toast("Claude ещё подключается — подожди пару секунд");
+  else if (status.accounts && !me) { closeMenu(); $("#loginDialog").showModal(); }
+  else if (status.accounts) { openAccount(); keyMsg("Добавь свой ключ Claude — без него кнопки с ИИ не работают"); }
+  else toast("Claude здесь не подключён — открой сайт на claude.ai. Без ИИ работает кнопка «Сделать карточки»");
+  return false;
+}
+
+async function setupAccounts() {
+  acc = await import("./account.js");
+  $("#accountBox").hidden = false;
+  setUser(status.user || null);
+  if (me) attachCloud(acc.deckStore, "Колоды сохраняются в твоём аккаунте — открываются на любом устройстве");
+  acc.renderGoogleButtons(status.googleClientId, $$("[data-gbtn]"), onGoogleCredential).catch(() => {
+    $$("[data-gbtn]").forEach((el) => (el.textContent = "Вход Google не загрузился — проверь интернет или блокировщик рекламы"));
+  });
+}
+
+function setUser(user) {
+  me = user;
+  ai.mode = me?.hasKey ? "account" : null;
+  ai.maxImages = 20;
+  $(".account-box .signed-out").hidden = Boolean(me);
+  $("#accountBtn").hidden = !me;
+  if (me) {
+    $("#accountName").textContent = me.name || me.email;
+    $("#accountKey").textContent = me.hasKey ? `Claude: ${me.keyHint}` : "Claude не подключён";
+    const pic = $("#accountPic");
+    if (me.picture) pic.src = me.picture; else pic.removeAttribute("src");
+  }
+  if (!me) showAiStatus(false, "Войди через Google и добавь свой ключ Claude — тогда заработают «Сделать с ИИ» и «Изменить». Без входа работает всё остальное.");
+  else if (!me.hasKey) showAiStatus(false, "Добавь свой ключ Claude: нажми на свой аккаунт выше.");
+  else showAiStatus(true, "Подключён твой ключ. Используется только по кнопкам «Сделать с ИИ» и «Изменить».");
+}
+
+async function onGoogleCredential(credential) {
+  try {
+    const { user } = await acc.signIn(credential);
+    if ($("#loginDialog").open) $("#loginDialog").close();
+    setUser(user);
+    toast(`Привет, ${user.name?.split(" ")[0] || user.email}!`);
+    await attachCloud(acc.deckStore, "Колоды сохраняются в твоём аккаунте — открываются на любом устройстве");
+    if (!user.hasKey) { openAccount(); keyMsg("Остался один шаг — вставь свой ключ Claude"); }
+  } catch (e) {
+    toast(e.message);
+  }
+}
+
+async function askViaAccount(input, images, onProgress) {
+  try {
+    return await acc.askAccount(input, images, onProgress);
+  } catch (e) {
+    if (e.code === "signed_out") { setUser(null); detachCloud(); }
+    if (e.code === "no_key" && me) setUser({ ...me, hasKey: false, keyHint: "" });
+    throw e;
+  }
+}
+
+function keyMsg(text, kind = "") {
+  const m = $("#keyMsg");
+  m.textContent = text;
+  m.className = "key-msg " + kind;
+}
+
+function openAccount() {
+  closeMenu();
+  $("#accWho").textContent = me ? `${me.name || ""} · ${me.email || ""}` : "";
+  $("#keyNow").hidden = !me?.hasKey;
+  $("#keyHint").textContent = me?.keyHint || "";
+  $("#keyRemove").hidden = !me?.hasKey;
+  $("#keySave").textContent = me?.hasKey ? "Заменить ключ" : "Сохранить ключ";
+  $("#keyInput").value = "";
+  keyMsg("");
+  if (!$("#accountDialog").open) $("#accountDialog").showModal();
+  $("#keyInput").focus();
+}
+
+$("#accountBtn").onclick = openAccount;
+$("#keySave").onclick = async () => {
+  const key = $("#keyInput").value.trim();
+  if (!key) { keyMsg("Вставь ключ в поле выше", "err"); return; }
+  const b = $("#keySave");
+  b.disabled = true;
+  keyMsg("Проверяю ключ у Anthropic…");
+  try {
+    const { user, unchecked } = await acc.saveKey(key);
+    setUser(user);
+    openAccount();
+    keyMsg(unchecked ? "Ключ сохранён, но проверить его сейчас не удалось — Anthropic не ответил" : "Ключ подключён — теперь работают «Сделать с ИИ» и «Изменить»", "ok");
+  } catch (e) {
+    keyMsg(e.message, "err");
+  } finally {
+    b.disabled = false;
+  }
+};
+$("#keyInput").onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); $("#keySave").click(); } };
+$("#keyRemove").onclick = async () => {
+  try {
+    const { user } = await acc.removeKey();
+    setUser(user);
+    openAccount();
+    keyMsg("Ключ удалён с сервера", "ok");
+  } catch (e) { keyMsg(e.message, "err"); }
+};
+$("#signOutBtn").onclick = async () => {
+  try { await acc.signOut(); } catch { /* the server drops the session on its own when it expires */ }
+  acc.disableGoogleAutoSelect();
+  $("#accountDialog").close();
+  setUser(null);
+  detachCloud();
+  toast("Ты вышел из аккаунта");
+};
+$("#deleteAccBtn").onclick = async () => {
+  const b = $("#deleteAccBtn");
+  if (b.dataset.sure !== "1") {
+    b.dataset.sure = "1";
+    b.textContent = "Точно удалить? Нажми ещё раз";
+    setTimeout(() => { b.dataset.sure = ""; b.textContent = "Удалить аккаунт и колоды из облака"; }, 5000);
+    return;
+  }
+  try {
+    await acc.deleteAccount();
+    acc.disableGoogleAutoSelect();
+    $("#accountDialog").close();
+    setUser(null);
+    detachCloud();
+    toast("Аккаунт удалён вместе с ключом и колодами из облака");
+  } catch (e) { keyMsg(e.message, "err"); }
+};
 
 /* ---------------- navigation ---------------- */
 function go(v) {
@@ -450,7 +610,7 @@ $("#queue").onclick = (e) => {
   const a = e.target.closest("[data-ai]");
   if (a) {
     // Claude is called only here, on the person's click
-    if (!ai.mode) { toast(ai.checked ? "Claude здесь не подключён — открой сайт на claude.ai" : "Claude ещё подключается — подожди пару секунд"); return; }
+    if (!needAi()) return;
     const j = jobs.find((x) => x.id === a.dataset.ai);
     Object.assign(j, { mode: "ai", prompt: $("#prompt").value.trim(), options: { ...j.options, ...aiOptions() } });
     runJob(j);
@@ -496,10 +656,7 @@ $("#genForm").onsubmit = (e) => {
     toast("Добавь файл лекции или вставь текст");
     return;
   }
-  if (mode === "ai" && !ai.mode) {
-    toast(!ai.checked ? "Claude ещё подключается — подожди пару секунд" : "Claude не подключён — открой сайт на claude.ai или задай ключ на сервере. Без ИИ работает кнопка «Сделать карточки»");
-    return;
-  }
+  if (mode === "ai" && !needAi()) return;
   const name = picked.length ? picked.map((f) => f.name).join(", ") : "Вставленный текст";
   const job = {
     id: uid(),
@@ -772,7 +929,7 @@ $("#refineForm").onsubmit = async (e) => {
   e.preventDefault();
   const d = cur(), prompt = $("#refinePrompt").value.trim(), st = $("#refineStatus");
   if (!prompt) { $("#refinePrompt").focus(); return; }
-  if (!ai.mode) { toast("ИИ ещё не подключён"); return; }
+  if (!needAi()) return;
   const btn = $("#refineBtn");
   btn.disabled = true;
   st.className = "hint small";

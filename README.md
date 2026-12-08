@@ -39,6 +39,30 @@
 
 Сайт устанавливается как приложение (кнопка «Установить» в Chrome/Edge, «На экран Домой» в Safari) и открывается без интернета.
 
+### Аккаунты: вход через Google и свой ключ Claude
+
+На сайте можно войти через Google. Тогда колоды хранятся в аккаунте и открываются на любом устройстве, а в окне аккаунта можно подключить **свой ключ Claude API**: с ним работают «Сделать с ИИ» и «Изменить». Каждый платит за свои запросы сам; подписка claude.ai сторонним сайтам недоступна.
+
+Как устроено (`worker/index.js`):
+
+- вход — Google Identity Services; сервер сам проверяет подпись токена Google и заводит сессию (cookie `HttpOnly`, `SameSite=Lax`, 30 дней);
+- колоды, пользователи и сессии — в базе Cloudflare D1, таблицы создаются сами при первом запросе;
+- ключ Claude шифруется AES-GCM секретом `KEY_SECRET` и в браузер не возвращается;
+- запрос к Claude собирает браузер (официальный SDK Anthropic, `public/vendor/anthropic.mjs`), а Worker только подставляет ключ и пропускает поток насквозь — поэтому хватает бесплатного тарифа Workers;
+- изменяющие запросы принимаются только со своей страницы (заголовок `x-notably` и проверка `Origin`).
+
+Пока не настроено, сайт работает как раньше — без входа. Включить (один раз):
+
+1. **Google Cloud Console** → APIs & Services → OAuth consent screen: тип External, название Notably, затем **Publish app**. Credentials → Create credentials → OAuth client ID → Web application, в **Authorized JavaScript origins** добавь `https://notably.folioatlas.workers.dev`. Скопируй Client ID.
+2. **Cloudflare** → Storage & databases → D1 → Create database `notably`. Скопируй Database ID.
+3. Cloudflare → Workers & Pages → notably → Settings → Variables and Secrets → Add → **Secret** `KEY_SECRET` — длинная случайная строка. Не меняй её потом: иначе сохранённые ключи перестанут читаться.
+4. Впиши Client ID и Database ID в `wrangler.jsonc`:
+
+```jsonc
+"vars": { "GOOGLE_CLIENT_ID": "….apps.googleusercontent.com" },
+"d1_databases": [{ "binding": "DB", "database_name": "notably", "database_id": "…" }]
+```
+
 ## Версия с Claude (на claude.ai)
 
 Сайт опубликован на claude.ai: **https://claude.ai/artifact/6zHNsxgJEUEb1bb81rKcMC**
@@ -96,6 +120,9 @@ public/            — сайт: index.html, styles.css, app.js, логотип 
 public/prompt.js   — инструкции для ИИ (общие для сервера и версии на claude.ai)
 public/extract.js  — чтение PDF/DOCX/PPTX прямо в браузере
 public/local.js    — карточки без ИИ: поиск определений (ru/uk/sk/en), импорт Quizlet/Anki/CSV/JSON
+public/account.js  — вход через Google, колоды в аккаунте, Claude со своим ключом
+worker/index.js    — Cloudflare Worker: /api/* для аккаунтов
+wrangler.jsonc     — настройка Cloudflare Workers
 public/vendor/     — pdf.js, mammoth, JSZip (обновить: npm run vendor)
 ```
 
