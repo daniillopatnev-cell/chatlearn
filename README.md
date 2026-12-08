@@ -24,7 +24,9 @@
 
 Сайт публикуется сам: при каждом пуше в `main`, который меняет `public/`, GitHub Actions копирует папку в ветку `gh-pages` (`.github/workflows/pages.yml`).
 
-## Cloudflare Workers (адрес `notably.<твой-поддомен>.workers.dev`)
+## Сайт в интернете: https://notably.folioatlas.workers.dev
+
+Открыт всем, без входа и регистрации. Выкладывается на Cloudflare Workers.
 
 Сайт — это только файлы из `public/`, настройка лежит в `wrangler.jsonc`. Подключить один раз:
 
