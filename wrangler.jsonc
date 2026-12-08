@@ -7,6 +7,10 @@
   "compatibility_date": "2026-12-01",
   "workers_dev": true,
   "preview_urls": true,
+  "vars": {
+    // OAuth client ID (Google Cloud → Clients → Web application); public by design.
+    "GOOGLE_CLIENT_ID": "232831452292-6oqmfmhgtnlse1dpau13jas545bpkial.apps.googleusercontent.com"
+  },
   "assets": {
     "directory": "./public"
   }
