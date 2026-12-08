@@ -255,12 +255,12 @@ async function generate(job, onProgress) {
     }
     const { docs, images, notes } = await extractFiles(files, { maxImages: ai.maxImages });
     if (job.text) docs.push({ name: "Вставленный текст", text: job.text });
-    for (const set of job.sets || []) docs.push({ name: `Набор Quizlet «${set.title}» (термин ⇥ определение)`, text: setToTsv(set) });
     job.notes = [...unzipped.notes, ...notes, ...(job.setNotes || [])];
-    const material = docs.map((d) => `<document name="${d.name.replace(/"/g, "'")}">\n${d.text}\n</document>`).join("\n\n");
-    const input = `${material}\n\n${generateInstruction(job.options, job.prompt)}`;
-    if (ai.mode === "free") return askFree(input);
-    return { ...(await askClaude(input, images, onProgress)), model: "claude.ai" };
+    // Quizlet sets keep every card, unless the user picked a card count
+    if (job.sets?.length && (!job.options.count || job.options.count === "auto")) return withSets(job, docs, images, onProgress);
+    for (const set of job.sets || []) docs.push({ name: `Набор Quizlet «${set.title}» (термин ⇥ определение)`, text: setToTsv(set) });
+    const input = `${material(docs)}\n\n${generateInstruction(job.options, job.prompt)}`;
+    return askAi(input, images, onProgress);
   }
   const fd = new FormData();
   unzipped.files.forEach((f) => fd.append("files", f, f.name));
@@ -268,6 +268,85 @@ async function generate(job, onProgress) {
   fd.append("prompt", job.prompt);
   fd.append("options", JSON.stringify(job.options));
   return (await api("api/generate", fd)).deck;
+}
+
+const material = (docs) => docs.map((d) => `<document name="${d.name.replace(/"/g, "'")}">\n${d.text}\n</document>`).join("\n\n");
+async function askAi(input, images, onProgress) {
+  if (ai.mode === "free") return askFree(input);
+  return { ...(await askClaude(input, images, onProgress)), model: "claude.ai" };
+}
+
+const normKey = (s) => String(s || "").toLocaleLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+/** Cards of `part` that the AI's answer `got` lost (by term, or by the start of the definition). */
+function lostCards(part, got) {
+  const terms = new Set(got.map((c) => normKey(c.term)));
+  const defs = new Set(got.map((c) => normKey(c.definition).slice(0, 40)));
+  return part.filter((c) => !terms.has(normKey(c.term)) && !defs.has(normKey(c.definition).slice(0, 40)));
+}
+
+/**
+ * A deck from lectures plus Quizlet sets. The lectures go to the AI first (told which terms the sets
+ * already have); the sets follow in parts small enough for one answer, and every set card is kept:
+ * cards the AI drops, or parts it could not do, are added as they are.
+ */
+async function withSets(job, docs, images, onProgress) {
+  const { generateInstruction, SETS_RULE } = await import("./prompt.js");
+  const o = job.options;
+  const seen = new Set();
+  const setCards = job.sets.flatMap((s) => s.cards).filter((c) => {
+    const k = normKey(c.term) + "\u0000" + normKey(c.definition);
+    return !seen.has(k) && seen.add(k);
+  });
+  const rework = Boolean(job.prompt || (o.frontLang && o.frontLang !== "auto") || (o.backLang && o.backLang !== "auto"));
+  const cards = [];
+  let title = "", summary = "", model = ai.mode === "free" ? "" : "claude.ai";
+  const progress = (n) => onProgress?.(cards.length + n);
+
+  if (docs.length || images.length) {
+    const terms = setCards.map((c) => c.term.replace(/\s+/g, " ")).join("; ").slice(0, 8000);
+    const input = `${material(docs)}\n\n${generateInstruction(o, job.prompt)}\n\nВ колоду ещё войдут готовые карточки пользователя из Quizlet — не делай карточек с этими понятиями:\n<existing_terms>\n${terms}\n</existing_terms>`;
+    const deck = await askAi(input, images, progress);
+    ({ title, summary = "" } = deck);
+    model = deck.model || model;
+    cards.push(...deck.cards);
+  }
+
+  // the free AI has a daily limit: sets it is not asked to change are moved as they are
+  if (ai.mode === "free" && !rework) {
+    cards.push(...setCards);
+    job.notes.push("карточки из Quizlet перенесены как есть — чтобы ИИ их переделал, напиши пожелание или выбери язык");
+  } else {
+    const size = ai.mode === "free" ? 30 : 80;
+    const parts = [];
+    for (let i = 0; i < setCards.length; i += size) parts.push(setCards.slice(i, i + size));
+    let asIs = 0, skipped = 0, stop = null, fromSets = 0, sent = 0;
+    for (const [i, part] of parts.entries()) {
+      if (stop) { cards.push(...part); asIs += part.length; continue; }
+      const first = !title;
+      const doc = { name: `Набор Quizlet${parts.length > 1 ? `, часть ${i + 1} из ${parts.length}` : ""} (термин ⇥ определение)`, text: setToTsv({ cards: part }) };
+      const input = `${material([doc])}\n\n${generateInstruction({ ...o, summary: first && o.summary }, job.prompt)}\n\n${SETS_RULE}`;
+      try {
+        const deck = await askAi(input, [], progress);
+        if (first) ({ title, summary = "" } = deck);
+        model = deck.model || model;
+        const lost = rework ? [] : lostCards(part, deck.cards);
+        cards.push(...deck.cards, ...lost);
+        skipped += lost.length;
+        if (rework) { fromSets += deck.cards.length; sent += part.length; }
+      } catch (e) {
+        // a limit or a lost sign-in will not pass by the next part
+        if (["limit", "quota", "signed_out"].includes(e.code) || /лимит|разрешил|недоступен|Сессия/.test(e.message)) stop = e;
+        cards.push(...part);
+        asIs += part.length;
+      }
+    }
+    // with wishes (a translation, «only the main ones») the AI's answer is not topped up, so say if it shrank
+    if (sent && fromSets < sent * 0.95) job.notes.push(`ИИ вернул ${fromSets} из ${sent} карточек Quizlet — если нужны все, убери пожелание «отобрать» или попроси «перенеси все карточки»`);
+    if (skipped) job.notes.push(`ИИ пропустил ${cardsWord(skipped)} из Quizlet — они добавлены как есть`);
+    if (asIs) job.notes.push(`${cardsWord(asIs)} из Quizlet перенесены без ИИ${stop ? ` (${stop.message.replace(/\.$/, "")})` : ""}`);
+  }
+  if (!title) title = job.sets.map((s) => s.title).join(" + ").slice(0, 80);
+  return { title, summary, cards, model };
 }
 
 async function refine(deck, prompt, onProgress) {
@@ -620,7 +699,7 @@ async function localGenerate(job) {
   const { files, notes } = await expandZips(job.files);
   let title = "", summary = "";
   notes.push(...(job.setNotes || []));
-  for (const set of job.sets || []) { cards.push(...set.cards); title ||= set.title; }
+  for (const set of job.sets || []) { cards.push(...set.cards.map((c) => ({ ...c, fromSet: true }))); title ||= set.title; }
   for (const f of files) {
     if (IMG_RE.test(f.name) || f.type.startsWith("image/")) { notes.push(`${f.name}: фото может прочитать только ИИ`); continue; }
     if (/\.json$/i.test(f.name)) {
@@ -652,7 +731,14 @@ async function localGenerate(job) {
   if (!summary && lectureText.length) summary = L.summarize(lectureText.join("\n\n"));
   if (!title && cards.length) title = cards.slice(0, 2).map((c) => c.term).join(", ") + (cards.length > 2 ? "…" : "");
   const seen = new Set();
-  let out = cards.filter((c) => { const k = c.term.toLocaleLowerCase(); if (seen.has(k)) return false; seen.add(k); return true; });
+  let out = cards.filter((c) => {
+    const t = c.term.toLocaleLowerCase();
+    // a set may have one term with two meanings; lecture cards are one per term
+    const k = c.fromSet ? t + "\u0000" + c.definition.toLocaleLowerCase() : t;
+    if (seen.has(k) || (!c.fromSet && seen.has(t))) return false;
+    seen.add(k); seen.add(t);
+    return true;
+  });
   if (job.options.count && job.options.count !== "auto") out = out.slice(0, Number(job.options.count));
   job.notes = notes;
   if (!out.length) {

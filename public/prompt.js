@@ -77,6 +77,12 @@ export function optionsText(o) {
 }
 
 
+/** Added when the material is part of the user's own Quizlet set: every card is kept. */
+export const SETS_RULE = `Документ «Набор Quizlet» — готовые карточки пользователя, по одной в строке: термин ⇥ определение.
+- Перенеси в колоду КАЖДУЮ карточку из набора: не пропускай, не объединяй и не сокращай их, даже если карточка кажется неважной. Правило «только самое важное» к ним не относится. Убери только точные повторы.
+- Исправь очевидные опечатки и выполни указания пользователя (язык, формат). Если пользователь прямо попросил сократить или отобрать — тогда можно.
+- Для этих карточек example оставь пустой строкой, а distractors — пустым массивом [], чтобы ответ поместился.`;
+
 /** The closing instruction for a new deck. */
 export function generateInstruction(options, prompt) {
   return (
