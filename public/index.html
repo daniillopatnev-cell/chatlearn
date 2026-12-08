@@ -33,7 +33,7 @@
     </div>
     <div class="ai-status" id="aiStatus">
       <span class="dot"></span>
-      <div><strong>Карточки делает ИИ</strong><span id="aiStatusText">Проверяю подключение…</span><span id="syncNote" class="sync-note" hidden></span></div>
+      <div><strong>Claude — по желанию</strong><span id="aiStatusText">Проверяю подключение…</span><span id="syncNote" class="sync-note" hidden></span></div>
     </div>
   </aside>
   <div class="scrim" id="scrim" hidden></div>
@@ -45,7 +45,7 @@
         <div>
           <button class="btn btn-ghost menu-btn" data-menu aria-label="Открыть меню">Меню</button>
           <h1 id="h-import">Кидай лекции — <mark>получай карточки</mark></h1>
-          <p class="sub">PDF, слайды, конспекты или фото записей. ИИ найдёт термины, определения и сделает тест.</p>
+          <p class="sub">Сайт сам найдёт термины и определения и перенесёт готовые наборы из Quizlet и Anki. Claude подключается, только когда ты сам его позовёшь.</p>
         </div>
       </div>
 
@@ -56,101 +56,106 @@
           <label class="drop" id="drop" for="fileIn">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M12 18v-6M9 15l3-3 3 3"/></svg>
             <div><strong>Перетащи файлы</strong> или нажми, чтобы выбрать</div>
-            <div class="formats"><span class="chip mono">PDF</span><span class="chip mono">DOCX</span><span class="chip mono">PPTX</span><span class="chip mono">TXT</span><span class="chip mono">фото конспекта</span></div>
-            <input type="file" id="fileIn" multiple class="sr-only" accept=".pdf,.docx,.pptx,.txt,.md,.csv,.tsv,.html,.srt,.vtt,.png,.jpg,.jpeg,.webp,.gif,image/*">
+            <div class="formats"><span class="chip mono">PDF</span><span class="chip mono">DOCX</span><span class="chip mono">PPTX</span><span class="chip mono">TXT</span><span class="chip mono">Quizlet / Anki</span><span class="chip mono">CSV</span><span class="chip mono">фото</span></div>
+            <input type="file" id="fileIn" multiple class="sr-only" accept=".pdf,.docx,.pptx,.txt,.md,.csv,.tsv,.json,.html,.srt,.vtt,.png,.jpg,.jpeg,.webp,.gif,image/*">
           </label>
           <ul class="picked" id="picked" aria-live="polite"></ul>
 
           <details class="paste" id="pasteBox">
-            <summary>Или вставь текст лекции</summary>
-            <label for="pasteText" class="sr-only">Текст лекции</label>
-            <textarea id="pasteText" rows="7" placeholder="Вставь сюда текст лекции, расшифровку записи или свои заметки…"></textarea>
-            <p class="hint small">Уже есть готовые пары «термин ⇥ определение» (экспорт из Quizlet или Anki)?
-              <button type="button" class="link" id="plainImport">Импортировать без ИИ</button></p>
+            <summary>Или вставь текст</summary>
+            <label for="pasteText" class="sr-only">Текст лекции или готовый набор карточек</label>
+            <textarea id="pasteText" rows="7" placeholder="Текст лекции, свои заметки — или готовый набор из Quizlet/Anki: «термин ⇥ определение» по одной паре в строке"></textarea>
           </details>
         </div>
 
-        <div class="panel">
-          <h2>Какие карточки</h2>
-          <p class="hint">Можно не трогать — ИИ решит сам</p>
-
-          <fieldset class="seg-field">
-            <legend>Формат</legend>
-            <div class="seg" data-opt="style">
-              <button type="button" data-v="term" aria-pressed="true">Термин — определение</button>
-              <button type="button" data-v="qa" aria-pressed="false">Вопрос — ответ</button>
-              <button type="button" data-v="mixed" aria-pressed="false">Смешанно</button>
-            </div>
-          </fieldset>
+        <div class="panel quick-panel">
+          <h2>Сделать карточки сразу</h2>
+          <p class="hint">Без ИИ, бесплатно и за секунду. Сайт находит в лекции определения вида «X — это Y», «X je Y», «X is Y», «Под X понимают Y», списки «термин — определение», заголовки слайдов с пунктами — и переносит наборы из Quizlet, Anki и CSV как есть.</p>
           <fieldset class="seg-field">
             <legend>Сколько карточек</legend>
             <div class="seg" data-opt="count">
-              <button type="button" data-v="auto" aria-pressed="true">Сколько нужно</button>
-              <button type="button" data-v="10" aria-pressed="false">~10</button>
-              <button type="button" data-v="25" aria-pressed="false">~25</button>
-              <button type="button" data-v="50" aria-pressed="false">~50</button>
+              <button type="button" data-v="auto" aria-pressed="true">Все найденные</button>
+              <button type="button" data-v="10" aria-pressed="false">до 10</button>
+              <button type="button" data-v="25" aria-pressed="false">до 25</button>
+              <button type="button" data-v="50" aria-pressed="false">до 50</button>
             </div>
           </fieldset>
-          <fieldset class="seg-field">
-            <legend>Подробность</legend>
-            <div class="seg" data-opt="level">
-              <button type="button" data-v="basic" aria-pressed="false">Только главное</button>
-              <button type="button" data-v="normal" aria-pressed="true">Обычно</button>
-              <button type="button" data-v="deep" aria-pressed="false">Подробно</button>
-            </div>
-          </fieldset>
-          <fieldset class="seg-field">
-            <legend>Язык карточек</legend>
-            <div class="row-2 lang-row">
-              <label class="select-field">Лицевая сторона
-                <select id="langFront">
-                  <option value="auto">Как в лекции</option>
-                  <option value="ru">Русский</option>
-                  <option value="sk">Slovenčina</option>
-                  <option value="en">English</option>
-                  <option value="uk">Українська</option>
-                </select>
-              </label>
-              <label class="select-field">Обратная сторона
-                <select id="langBack">
-                  <option value="auto">Как в лекции</option>
-                  <option value="ru">Русский</option>
-                  <option value="sk">Slovenčina</option>
-                  <option value="en">English</option>
-                  <option value="uk">Українська</option>
-                </select>
-              </label>
-            </div>
-            <p class="hint small lang-hint">Лекция может быть на русском, словацком, английском или украинском — даже вперемешку. Например: термин на словацком, объяснение на русском.</p>
-          </fieldset>
-          <label class="opt"><input type="checkbox" id="wantSummary"> Краткий конспект лекции</label>
+          <button class="btn btn-primary btn-lg quick-btn" type="submit" id="genBtn" value="local">Сделать карточки</button>
+          <p class="hint small">Фото и сканы без текста сайт сам не прочитает — для них нужен Claude ниже.</p>
         </div>
 
-        <div class="panel span-2 prompt-panel">
-          <div class="prompt-head">
+        <details class="panel span-2 ai-gen" id="aiBox">
+          <summary>
+            <span class="ai-badge" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.8 4.6L18.5 9l-4.7 1.6L12 15l-1.8-4.4L5.5 9l4.7-1.4z"/></svg></span>
+            <span><strong>Сделать с ИИ — Claude</strong><span class="optional">по желанию</span>
+            <span class="hint">Подключается только по кнопке ниже: поймёт сложный текст, фото и сканы, переведёт на нужный язык, учтёт твои пожелания</span></span>
+          </summary>
+          <div class="ai-grid">
             <div>
-              <h2>Пожелания для ИИ <span class="optional">необязательно</span></h2>
-              <p class="hint">Напиши своими словами, что важно именно тебе — ИИ учтёт это при составлении карточек</p>
+              <fieldset class="seg-field">
+                <legend>Формат</legend>
+                <div class="seg" data-opt="style">
+                  <button type="button" data-v="term" aria-pressed="true">Термин — определение</button>
+                  <button type="button" data-v="qa" aria-pressed="false">Вопрос — ответ</button>
+                  <button type="button" data-v="mixed" aria-pressed="false">Смешанно</button>
+                </div>
+              </fieldset>
+              <fieldset class="seg-field">
+                <legend>Подробность</legend>
+                <div class="seg" data-opt="level">
+                  <button type="button" data-v="basic" aria-pressed="false">Только главное</button>
+                  <button type="button" data-v="normal" aria-pressed="true">Обычно</button>
+                  <button type="button" data-v="deep" aria-pressed="false">Подробно</button>
+                </div>
+              </fieldset>
+              <fieldset class="seg-field">
+                <legend>Язык карточек</legend>
+                <div class="row-2 lang-row">
+                  <label class="select-field">Лицевая сторона
+                    <select id="langFront">
+                      <option value="auto">Как в лекции</option>
+                      <option value="ru">Русский</option>
+                      <option value="sk">Slovenčina</option>
+                      <option value="en">English</option>
+                      <option value="uk">Українська</option>
+                    </select>
+                  </label>
+                  <label class="select-field">Обратная сторона
+                    <select id="langBack">
+                      <option value="auto">Как в лекции</option>
+                      <option value="ru">Русский</option>
+                      <option value="sk">Slovenčina</option>
+                      <option value="en">English</option>
+                      <option value="uk">Українська</option>
+                    </select>
+                  </label>
+                </div>
+                <p class="hint small lang-hint">Например: термин на словацком, объяснение на русском.</p>
+              </fieldset>
+              <label class="opt"><input type="checkbox" id="wantSummary"> Краткий конспект лекции</label>
+            </div>
+            <div class="prompt-panel">
+              <h3>Пожелания для ИИ <span class="optional">необязательно</span></h3>
+              <label for="prompt" class="sr-only">Пожелания для ИИ</label>
+              <textarea id="prompt" rows="4" placeholder="Например: «Только даты и события, на лицевой стороне — год» или «Готовлюсь к экзамену по билетам, сделай вопросы как на билетах»"></textarea>
+              <div class="presets" id="presets" aria-label="Быстрые пожелания">
+                <button type="button" class="chip-btn">Только определения из лекции, без лишнего</button>
+                <button type="button" class="chip-btn">Даты и события: на лицевой стороне год</button>
+                <button type="button" class="chip-btn">Формулы: название — формула с пояснением</button>
+                <button type="button" class="chip-btn">Добавь примеры к каждому понятию</button>
+                <button type="button" class="chip-btn">Объясняй простыми словами</button>
+                <button type="button" class="chip-btn">Иностранные слова: слово — перевод</button>
+                <button type="button" class="chip-btn">Сохраняй словацкие термины с диакритикой</button>
+              </div>
             </div>
           </div>
-          <label for="prompt" class="sr-only">Пожелания для ИИ</label>
-          <textarea id="prompt" rows="3" placeholder="Например: «Только даты и события, на лицевой стороне — год» или «Готовлюсь к экзамену по билетам, сделай вопросы как на билетах»"></textarea>
-          <div class="presets" id="presets" aria-label="Быстрые пожелания">
-            <button type="button" class="chip-btn">Только определения из лекции, без лишнего</button>
-            <button type="button" class="chip-btn">Даты и события: на лицевой стороне год</button>
-            <button type="button" class="chip-btn">Формулы: название — формула с пояснением</button>
-            <button type="button" class="chip-btn">Добавь примеры к каждому понятию</button>
-            <button type="button" class="chip-btn">Объясняй простыми словами, как школьнику</button>
-            <button type="button" class="chip-btn">Иностранные слова: слово — перевод</button>
-            <button type="button" class="chip-btn">Сохраняй словацкие термины как в лекции, с диакритикой</button>
-          </div>
           <div class="gen-row">
-            <p class="hint small" id="genHint">Обычно занимает от 20 секунд до пары минут — зависит от объёма.</p>
-            <button class="btn btn-marker btn-lg" type="submit" id="genBtn">
+            <p class="hint small" id="genHint">Claude обычно отвечает от 20 секунд до пары минут.</p>
+            <button class="btn btn-marker btn-lg" type="submit" id="aiGenBtn" value="ai">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.8 4.6L18.5 9l-4.7 1.6L12 15l-1.8-4.4L5.5 9l4.7-1.4z"/><path d="M19 15l.8 2 2 .8-2 .7-.8 2-.8-2-2-.7 2-.8z"/></svg>
-              Сделать карточки</button>
+              Сделать с ИИ</button>
           </div>
-        </div>
+        </details>
       </form>
 
       <div class="panel" id="queuePanel" hidden>
@@ -250,8 +255,8 @@
           <div class="ai-head">
             <span class="ai-badge" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.8 4.6L18.5 9l-4.7 1.6L12 15l-1.8-4.4L5.5 9l4.7-1.4z"/></svg></span>
             <div>
-              <h2 id="h-ai">Попросить ИИ изменить колоду</h2>
-              <p class="hint">Например: «добавь ещё 10 карточек про…», «сделай определения короче», «переведи на словацкий»</p>
+              <h2 id="h-ai">Попросить ИИ изменить колоду <span class="optional">по желанию</span></h2>
+              <p class="hint">Claude подключится только по кнопке. Например: «добавь ещё 10 карточек про…», «сделай определения короче», «переведи на словацкий»</p>
             </div>
           </div>
           <form class="ai-form" id="refineForm">

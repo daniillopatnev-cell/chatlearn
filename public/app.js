@@ -157,6 +157,9 @@ function showAiStatus(on, text) {
 }
 
 async function checkStatus() {
+  try { await detectAi(); } finally { ai.checked = true; }
+}
+async function detectAi() {
   if (window.claude?.use) {
     showAiStatus(false, "Подключаюсь к Claude…");
     const sample = await claude.use("sample");
@@ -167,16 +170,16 @@ async function checkStatus() {
       ai.maxImages = lim?.images?.maxCount || 0;
       ai.maxBytes = lim?.maxPromptBytes || ai.maxBytes;
       status.ai = true;
-      showAiStatus(true, "Работает через твой аккаунт Claude — ключ не нужен.");
+      showAiStatus(true, "Подключён к твоему аккаунту. Используется только по кнопкам «Сделать с ИИ» и «Изменить».");
       return;
     }
   }
   try {
     status = await (await fetch("api/status")).json();
     ai.mode = status.ai ? "server" : null;
-    showAiStatus(status.ai, status.ai ? "Claude подключён. Можно писать свои пожелания." : "ИИ не подключён: владельцу сайта нужно задать ключ API.");
+    showAiStatus(status.ai, status.ai ? "Подключён. Используется только по кнопкам «Сделать с ИИ» и «Изменить»." : "Не подключён — сайт работает без ИИ. Для Claude нужен ключ API на сервере.");
   } catch {
-    showAiStatus(false, "ИИ недоступен: открой сайт на claude.ai или запусти сервер (см. README).");
+    showAiStatus(false, "Не подключён — сайт работает без ИИ. Claude доступен, если открыть сайт на claude.ai.");
   }
 }
 
@@ -366,29 +369,45 @@ function addPreset(container, field) {
 addPreset($("#presets"), $("#prompt"));
 addPreset($("#refinePresets"), $("#refinePrompt"));
 
-// "term<TAB>definition" lines (Quizlet/Anki export) -> deck without AI
-$("#plainImport").onclick = () => {
-  const lines = $("#pasteText").value.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
-  const cards = [];
-  for (const l of lines) {
-    const m = l.split("\t").length > 1 ? l.split("\t") : l.split(/\s+[—–-]\s+|;\s*/);
-    if (m.length >= 2 && m[0].trim() && m.slice(1).join(" ").trim()) {
-      cards.push({ id: uid(), term: m[0].trim(), definition: m.slice(1).join(" — ").trim(), example: "", distractors: [] });
+/* ---------------- cards without AI (default) ---------------- */
+const IMG_RE = /\.(png|jpe?g|webp|gif)$/i;
+async function localGenerate(job) {
+  const L = await import("./local.js");
+  const { extractFiles } = await import("./extract.js");
+  const cards = [], notes = [], texts = [];
+  let title = "", summary = "";
+  for (const f of job.files) {
+    if (IMG_RE.test(f.name) || f.type.startsWith("image/")) { notes.push(`${f.name}: фото может прочитать только ИИ`); continue; }
+    if (/\.json$/i.test(f.name)) {
+      const d = L.parseNotablyJson(await f.text());
+      if (d) { cards.push(...d.cards); title ||= d.title; summary ||= d.summary; continue; }
+    }
+    try {
+      texts.push({ name: f.name, text: (await extractFiles([f], { maxImages: 0 })).docs[0].text });
+    } catch (err) {
+      notes.push(/скан/.test(err.message) ? `${f.name}: скан без текста — его прочитает только ИИ` : err.message);
     }
   }
-  if (cards.length < 2) {
-    toast("Не нашёл пар. Нужен формат: термин, Tab (или « — »), определение — по одной паре в строке");
-    return;
+  if (job.text) texts.push({ name: "", text: job.text });
+  for (const t of texts) {
+    const base = t.name.replace(/\.[^.]+$/, "");
+    const set = L.parseSet(t.text, t.name);
+    if (set) { cards.push(...set); title ||= base || "Импорт " + new Date().toLocaleDateString("ru-RU"); continue; }
+    const found = L.lectureToCards(t.text);
+    if (!found.length) notes.push(`${t.name || "Текст"}: определений не нашлось`);
+    cards.push(...found);
+    title ||= L.guessTitle(t.text, base);
   }
-  const d = { id: uid(), createdAt: Date.now(), title: "Импорт " + new Date().toLocaleDateString("ru-RU"), src: "вставленный текст", summary: "", cards };
-  decks.unshift(d);
-  save();
-  setCur(d.id);
-  $("#pasteText").value = "";
-  resetStudy();
-  go("study");
-  toast(`Импортировано: ${cardsWord(cards.length)}`);
-};
+  if (!title && cards.length) title = cards.slice(0, 2).map((c) => c.term).join(", ") + (cards.length > 2 ? "…" : "");
+  const seen = new Set();
+  let out = cards.filter((c) => { const k = c.term.toLocaleLowerCase(); if (seen.has(k)) return false; seen.add(k); return true; });
+  if (job.options.count && job.options.count !== "auto") out = out.slice(0, Number(job.options.count));
+  job.notes = notes;
+  if (!out.length) {
+    throw new Error(`Сайт сам не нашёл пар «термин — определение»${notes.length ? ` (${notes.join("; ")})` : ""}. Нажми «Сделать с ИИ» — Claude разберёт любой текст и фото.`);
+  }
+  return { title, summary, cards: out.map((c) => ({ example: "", distractors: [], ...c })), model: "local" };
+}
 
 /* ---------------- generation queue ---------------- */
 const jobs = [];
@@ -402,15 +421,17 @@ function renderQueue() {
       let meta, badge, bar;
       if (j.state === "busy") {
         meta = j.written ? `ИИ пишет карточки: уже ${j.written} · ${sec} с` : `${STAGES[Math.min(STAGES.length - 1, Math.floor(sec / 12))]} · ${sec} с`;
-        badge = `<span class="status">ИИ работает</span>`;
+        badge = `<span class="status">${j.mode === "ai" ? "ИИ работает" : "Обрабатываю"}</span>`;
         bar = `<div class="bar busy"><span></span></div>`;
       } else if (j.state === "done") {
-        meta = esc(`${cardsWord(j.count)} · ${sec} с${j.summary ? " · с конспектом" : ""}${j.notes?.length ? " · " + j.notes.join("; ") : ""}`);
+        meta = esc(`${cardsWord(j.count)} · ${j.mode === "ai" ? `Claude · ${sec} с` : "без ИИ"}${j.summary ? " · с конспектом" : ""}${j.notes?.length ? " · " + j.notes.join("; ") : ""}`);
         badge = `<button class="btn btn-marker" data-open="${j.deckId}">Учить</button>`;
         bar = `<div class="bar"><span style="width:100%"></span></div>`;
       } else {
         meta = esc(j.error);
-        badge = `<button class="btn btn-ghost" data-retry="${j.id}">Повторить</button>`;
+        badge = j.mode === "local"
+          ? `<button class="btn btn-marker" data-ai="${j.id}">Сделать с ИИ</button>`
+          : `<button class="btn btn-ghost" data-retry="${j.id}">Повторить</button>`;
         bar = "";
       }
       return `<div class="file ${j.state === "fail" ? "err" : ""}"><div class="file-icon mono">${esc(j.type)}</div><div class="file-info"><div class="file-name">${esc(j.name)}</div>${bar}<div class="file-meta">${meta}</div></div>${badge}</div>`;
@@ -423,7 +444,16 @@ $("#queue").onclick = (e) => {
   if (o) { setCur(o.dataset.open); resetStudy(); go("study"); }
   const r = e.target.closest("[data-retry]");
   if (r) runJob(jobs.find((j) => j.id === r.dataset.retry));
+  const a = e.target.closest("[data-ai]");
+  if (a) {
+    // Claude is called only here, on the person's click
+    if (!ai.mode) { toast(ai.checked ? "Claude здесь не подключён — открой сайт на claude.ai" : "Claude ещё подключается — подожди пару секунд"); return; }
+    const j = jobs.find((x) => x.id === a.dataset.ai);
+    Object.assign(j, { mode: "ai", prompt: $("#prompt").value.trim(), options: { ...j.options, ...aiOptions() } });
+    runJob(j);
+  }
 };
+const aiOptions = () => ({ style: opts.style, level: opts.level, frontLang: $("#langFront").value, backLang: $("#langBack").value, summary: $("#wantSummary").checked });
 
 async function runJob(job) {
   job.state = "busy";
@@ -432,13 +462,23 @@ async function runJob(job) {
   job.written = 0;
   renderQueue();
   try {
-    const deck = await generate(job, (n) => { job.written = n; });
-    const d = deckFromAi(deck, { src: job.name, prompt: job.prompt, model: deck.model, frontLang: job.options.frontLang, backLang: job.options.backLang });
+    const deck = job.mode === "ai" ? await generate(job, (n) => { job.written = n; }) : await localGenerate(job);
+    const d = deckFromAi(deck, {
+      src: job.name,
+      prompt: job.mode === "ai" ? job.prompt : "",
+      model: deck.model,
+      ...(job.mode === "ai" ? { frontLang: job.options.frontLang, backLang: job.options.backLang } : {}),
+    });
     decks.unshift(d);
     save();
     renderLists();
     Object.assign(job, { state: "done", deckId: d.id, count: d.cards.length, summary: !!d.summary, end: Date.now() });
-    toast(`Готово: «${d.title}»`, { label: "Учить", run: () => { setCur(d.id); resetStudy(); go("study"); } });
+    if (job.mode === "local" && $("#view-import").classList.contains("show")) {
+      setCur(d.id); resetStudy(); go("study");
+      toast(`Готово без ИИ: ${cardsWord(d.cards.length)}${job.notes?.length ? ". " + job.notes.join("; ") : ""}`);
+    } else {
+      toast(`Готово: «${d.title}»`, { label: "Учить", run: () => { setCur(d.id); resetStudy(); go("study"); } });
+    }
   } catch (err) {
     Object.assign(job, { state: "fail", error: err.message, end: Date.now() });
   }
@@ -447,13 +487,14 @@ async function runJob(job) {
 
 $("#genForm").onsubmit = (e) => {
   e.preventDefault();
+  const mode = e.submitter?.value === "ai" ? "ai" : "local";
   const text = $("#pasteText").value.trim();
   if (!picked.length && !text) {
     toast("Добавь файл лекции или вставь текст");
     return;
   }
-  if (!ai.mode) {
-    toast("ИИ ещё не подключён — подожди пару секунд или открой сайт на claude.ai");
+  if (mode === "ai" && !ai.mode) {
+    toast(!ai.checked ? "Claude ещё подключается — подожди пару секунд" : "Claude не подключён — открой сайт на claude.ai или задай ключ на сервере. Без ИИ работает кнопка «Сделать карточки»");
     return;
   }
   const name = picked.length ? picked.map((f) => f.name).join(", ") : "Вставленный текст";
@@ -463,8 +504,9 @@ $("#genForm").onsubmit = (e) => {
     type: picked.length === 1 ? extOf(picked[0].name) : picked.length ? `${picked.length}×` : "TXT",
     files: [...picked],
     text,
-    prompt: $("#prompt").value.trim(),
-    options: { ...opts, frontLang: $("#langFront").value, backLang: $("#langBack").value, summary: $("#wantSummary").checked },
+    mode,
+    prompt: mode === "ai" ? $("#prompt").value.trim() : "",
+    options: mode === "ai" ? { count: opts.count, ...aiOptions() } : { count: opts.count },
   };
   jobs.unshift(job);
   picked = [];

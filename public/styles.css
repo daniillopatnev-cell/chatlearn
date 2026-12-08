@@ -49,7 +49,7 @@ aside{width:260px;flex-shrink:0;background:var(--paper);border-right:1px solid v
 .ai-status .sync-note{margin-top:6px;padding-top:6px;border-top:1px dashed var(--line)}
 .ai-status .dot{width:8px;height:8px;border-radius:50%;background:var(--line);margin-top:6px;flex-shrink:0}
 .ai-status.on .dot{background:#3BB273;box-shadow:0 0 0 3px #3bb27326}
-.ai-status.off .dot{background:var(--margin)}
+.ai-status.off .dot{background:#B8C2D1}
 
 main{flex:1;min-width:0;padding:28px 36px 48px;display:flex;flex-direction:column;gap:24px}
 .topbar{display:flex;justify-content:space-between;align-items:flex-end;gap:16px;flex-wrap:wrap}
@@ -78,7 +78,7 @@ h1{font-size:30px;letter-spacing:-.03em;line-height:1.15;text-wrap:balance}
 .panel h2{font-size:17px;letter-spacing:-.01em;margin-bottom:4px}
 .hint{color:var(--muted);font-size:14px}
 .hint.small{font-size:13px}
-.optional{font-size:12px;font-weight:500;color:var(--muted);background:var(--bg);border-radius:999px;padding:2px 8px;margin-left:6px;vertical-align:2px}
+.optional{font-size:12px;font-weight:500;color:var(--muted);background:var(--bg);border-radius:999px;padding:2px 8px;margin-left:6px;vertical-align:2px;white-space:nowrap;display:inline-block}
 .drop{margin-top:16px;border:2px dashed var(--rule);border-radius:12px;padding:32px 20px;display:flex;flex-direction:column;align-items:center;gap:12px;text-align:center;cursor:pointer;transition:background .15s,border-color .15s;
   background-image:repeating-linear-gradient(transparent 0 27px,#EEF3FA 27px 28px)}
 .drop:hover{border-color:#9fb4d3}
@@ -117,7 +117,8 @@ textarea:focus,input:focus,select:focus{background:var(--paper)}
 .opt{display:flex;align-items:center;gap:10px;font-size:14px;padding:10px 0;cursor:pointer}
 .opt input{accent-color:var(--ink);width:16px;height:16px}
 
-.prompt-panel textarea{margin-top:14px;background:#FFFDF3;border-color:#EADFAF;
+.prompt-panel h3{font-size:15px;margin-top:16px}
+.prompt-panel textarea{margin-top:10px;background:#FFFDF3;border-color:#EADFAF;
   background-image:repeating-linear-gradient(transparent 0 24px,#F3EBC8 24px 25px);background-attachment:local;line-height:25px;padding-top:6px}
 .presets{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
 .chip-btn{text-align:left;font-size:13px;padding:5px 11px;border-radius:999px;border:1px solid var(--line);background:var(--paper);color:var(--ink)}
@@ -273,3 +274,18 @@ dialog input{margin-top:14px}
 @media (prefers-reduced-motion:reduce){
   *{animation:none!important;transition:none!important}
 }
+
+/* quick (no-AI) panel and the optional AI block */
+.quick-panel{display:flex;flex-direction:column;gap:4px}
+.quick-panel .hint.small{margin-top:10px}
+.quick-btn{margin-top:18px;align-self:flex-start}
+.ai-gen{border-style:dashed;background:linear-gradient(180deg,#FFFDF3,var(--paper) 120px)}
+.ai-gen summary{list-style:none;cursor:pointer;display:flex;gap:12px;align-items:flex-start}
+.ai-gen summary::-webkit-details-marker{display:none}
+.ai-gen summary strong{font-size:17px;letter-spacing:-.01em}
+.ai-gen summary .hint{display:block;margin-top:2px}
+.ai-gen summary::after{content:"Открыть";margin-left:auto;font-size:13px;font-weight:600;padding:6px 12px;border:1px solid var(--line);border-radius:9px;background:var(--paper);white-space:nowrap}
+.ai-gen[open] summary::after{content:"Свернуть"}
+.ai-grid{display:grid;grid-template-columns:1fr 1fr;gap:24px;margin-top:6px}
+.ai-grid .prompt-panel h3:first-child{margin-top:16px}
+@media (max-width:860px){.ai-grid{grid-template-columns:1fr;gap:0}.ai-gen summary::after{display:none}}
